@@ -24,17 +24,19 @@ done
 for f in "${files[@]}"; do
     cls=$(basename "$f" .jsonl); cls=${cls#${PHASE}_}
     n=$(grep -c . "$f")
-    # time limit from the largest estimated A100-hours in the file (notes field "est_a100_h=..")
-    est=$(python3 -c "
+    # time limit from the largest estimated A100-hours in the file (notes field "est_a100_h=..");
+    # an explicit "tlim_h=.." (measured speeds, e.g. the Fig. 2 ladder) overrides the estimate
+    read -r est tl <<< "$(python3 -c "
 import json,sys
-m=0.0
+m=0.0; t=0.0
 for l in open('$f'):
     d=json.loads(l); n=d.get('notes','')
     e=float(n.split('est_a100_h=')[1].split(';')[0]) if 'est_a100_h=' in n else 0.25   # coord checks: short
     if d.get('max_steps'): e=min(e,0.25)
     e*=d.get('stop_after_frac',1.0)
     m=max(m,e)
-print(m)")
+    if 'tlim_h=' in n: t=max(t, float(n.split('tlim_h=')[1].split(';')[0])*d.get('stop_after_frac',1.0))
+print(m, t)")"
     case "$cls" in
         mig)   opts=(--partition=mig --gres=gpu:1 --cpus-per-task=1); factor=10.5; thr=16 ;;
         gpu40) opts=(--gres=gpu:1 --constraint=gpu40 --cpus-per-task=4 --mem=48G); factor=3.0; thr=12 ;;
@@ -46,7 +48,7 @@ print(m)")
     if [ "$cls" = "full_short" ]; then
         tlim="00:12:00"                     # requeue test: hit the limit on purpose
     else
-        tlim=$(python3 -c "import math; h=min(24.0, max(1.0, $est*$factor + 0.75)); print(f'{int(h):02d}:{int((h%1)*60):02d}:00')")
+        tlim=$(python3 -c "import math; t=$tl; h=min(24.0, max(1.0, t if t > 0 else $est*$factor + 0.75)); print(f'{int(h):02d}:{int((h%1)*60):02d}:00')")
     fi
     cmd=(sbatch --job-name="${TAG}_${cls}" --array="0-$((n-1))%${thr}" --time="${tlim}" "${opts[@]}"
          --output="logs_${TAG}/%x_%A_%a.out" --error="logs_${TAG}/%x_%A_%a.err" --open-mode=append

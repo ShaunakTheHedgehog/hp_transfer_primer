@@ -55,6 +55,11 @@ def test_block_probe_linearization_is_exact_for_tiny_steps(tiny_data):
     assert np.allclose(lazy[1e-5] / lazy[1e-6], 10, rtol=0.2)
 
 
+def mc_hw():
+    import make_configs as mc
+    return mc.F2_HW
+
+
 def _make(phase, tmp_path, from_results=None):
     import make_configs as mc
     args = types.SimpleNamespace(from_results=from_results)
@@ -100,7 +105,14 @@ def test_fig2_configs(tmp_path):
     assert sorted({round(math.log2(c["sigma"])) for c in sig}) == list(range(-10, -1))
     assert {c["eta"] for c in sig} == {2.0 ** -8} and all("sigma_row" in c["notes"] for c in sig)
     g = {c["L"]: c["gpu_class"] for c in eta}
-    assert g[32] == "mig" and g[128] == "gpu40"
+    assert g[32] == "mig" and g[64] == "full" and g[128] == "full"       # whole A100s, never 3g.40gb slices
+    for c in eta + sig:                                                  # hardware table F2_HW, measured limits
+        cls, micro, ckpt, tps = mc_hw()[c["L"]]
+        assert (c["gpu_class"], c["micro_batch"], c["grad_ckpt"]) == (cls, micro, ckpt)
+        tl = float(c["notes"].split("tlim_h=")[1].split(";")[0])
+        assert abs(tl - (2 * c["tokens"] / tps / 3600 + 0.5)) < 0.01 and tl <= 24
+    probe = _make("mbprobe2", tmp_path)                                  # probes keep their own class, no tlim
+    assert all(c["gpu_class"] == "full" and not c["grad_ckpt"] and "tlim_h" not in c["notes"] for c in probe)
     a0 = {(c["L"], c["scheme"], c["seed"]): c for c in _make("F2A0", tmp_path)}
     assert all(c["batch"] == 128 and c["lam"] == 0.0 and c["grad_clip"] is None and c["sigma"] == 0.02
                and c["ladder"] == "F2" for c in a0.values())

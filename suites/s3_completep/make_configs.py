@@ -83,17 +83,38 @@ def gpu_class(est_h, L):
 
 MICRO = {"mig": 2, "gpu40": 8, "full": 4}
 
+# Fig. 2 ladder hardware, from the Della probes of 2026-11-28 (notes/suite03_recipe.md, run log):
+#   L -> (GPU class, micro-batch, gradient checkpointing, steady tokens/s). "mig" = 1g.10gb slice,
+#   "full" = whole A100 40GB (constraint nomig&gpu40; the "gpu40" class can land on slow 3g.40gb MIG slices).
+#   Measured: L=2 (mig, micro 2: 131k), L=32 (mig, micro 4: 34k), L=64 (full, micro 16: 121k), L=128 (full,
+#   micro 8, no grad checkpointing: 57k at 24.8 GB; with it 27.6k; micro 16 without it runs out of memory).
+#   L=32 on a whole A100 (micro 16) runs 224k, but uses ~7x the hardware of a 1g.10gb slice: kept on MIG.
+#   L=4/8/16 are conservative interpolations. Time limit = 2 x expected hours + 0.5 h (requeue covers overruns).
+F2_HW = {2: ("mig", 4, False, 120e3), 4: ("mig", 4, False, 90e3), 8: ("mig", 4, False, 65e3),
+         16: ("mig", 4, False, 45e3), 32: ("mig", 4, False, 34e3), 64: ("full", 16, False, 120e3),
+         128: ("full", 8, False, 55e3)}
+
+
+def f2_hardware(L, tokens):
+    cls, micro, ckpt, tps = F2_HW[L]
+    return cls, micro, ckpt, 2.0 * tokens / tps / 3600 + 0.5
+
 
 def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base, clip=None, **over):
     est = a100_hours(N, L, tokens=over.get("tokens"), T=over.get("seq_len", 2048),
                      batch_size=over.get("batch_size"))
-    cls = over.pop("gpu_class", None) or gpu_class(est, L)
-    micro = MICRO.get(cls, 4) if not (cls == "gpu40" and L >= 64) else 4
+    notes = f"est_a100_h={est:.2f}"
+    if ladder == "F2" and "gpu_class" not in over and L in F2_HW:
+        cls, micro, ckpt, tlim = f2_hardware(L, over["tokens"])
+        notes += f";tlim_h={tlim:.2f}"
+    else:
+        cls = over.pop("gpu_class", None) or gpu_class(est, L)
+        micro = MICRO.get(cls, 4) if not (cls == "gpu40" and L >= 64) else 4
+        ckpt = bool(L >= 128)
     d = dict(run_id=run_id(phase, scheme, N, L, eta, seed, clip, sigma=over.get("sigma")), phase=phase,
              ladder=ladder, scheme=scheme,
              N=N, L=L, d_head=d_head, n_base=n_base, l_base=l_base, eta=eta, seed=seed, grad_clip=clip,
-             micro_batch=micro, gpu_class=cls, grad_ckpt=bool(L >= 128), kind="train",
-             notes=f"est_a100_h={est:.2f}")
+             micro_batch=micro, gpu_class=cls, grad_ckpt=ckpt, kind="train", notes=notes)
     d.update(over)
     d.setdefault("snapshots", "")       # no saved models (notes Sec. 6.5); resume checkpoints are separate
     return d
