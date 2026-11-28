@@ -96,3 +96,5 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 | 2026-11-28 | requeue test v2 (stop-file path; resumes the v1 checkpoint) | 6c0f9ab | 18515401 | full A100-40GB | submitted |
 | 2026-11-28 | F2A0 coordinate gate (72 runs) | 6c0f9ab | 18515402 | A100-40GB (gpu40) | submitted |
 | 2026-11-28 | mbprobe (60 steps, F2 settings; L=32 MIG micro 2/4/8; L=64, 128 gpu40 micro 4/8/16/32) | 494f8d9 | 18515520 (MIG), 18515521 (gpu40) | MIG; A100-40GB | submitted |
+| 2026-11-28 | pilot L=32 (MIG) done; requeue v2 done | 6c0f9ab | 18514187_0; 18515401 | | L=32 MIG: 30.6k tok/s, 28.6 min, loss →5.26, so a full F2 run ≈ 2.7 h. Requeue v2 resumed the v1 checkpoint (step 2872) and finished before the limit: resume verified on Della, stop-file path NOT exercised. |
+| 2026-11-28 | requeue2 (fresh run name; must hit the 12-min limit, tests the stop file) | a40ab37 | 18516190 | full A100-40GB | submitted overnight |
