@@ -383,7 +383,7 @@ Four panels: (1) SP/µP, (2) $\alpha = 0.5$, (3) CompleteP, each showing validat
 | Model | pre-LN, untied, ALiBi, ReLU² (MLP $4N$), $d_\text{head}=64$, biases | same |
 | Width, init | $N = 256$, $\sigma_\text{base} = 0.02$ | same |
 | Depths | $L\in\{2,4,8,16,32,64,128\}$ | same; $L = 128$ gets a reduced $\eta$ window |
-| Data, tokenizer, seq | SlimPajama, GPT-2 tokenizer, 2048 | **FineWeb-Edu sample-10BT**, GPT-2 tokenizer, 2048 |
+| Data, tokenizer, seq | SlimPajama, GPT-2 tokenizer, 2048 | **FineWeb-Edu** (llm.c GPT-2 token shards of the 100B sample), GPT-2 tokenizer, 2048 |
 | Tokens | 20 TPP (on total params, inferred from Table 5) | 20 × $P_\text{total}$ |
 | Batch | Eq. 46: $B = \max(32,\ 0.7857\,F^{0.1527} - 306.8)$ sequences, $F$ = training FLOPs, rounded to a multiple of 8 | same, with $F$ counted the paper's way (§6.2) |
 | Schedule | warmup $\min(10\%\text{ of steps}, 375\text{M tokens})$, then linear decay to 0 | same |
@@ -437,7 +437,7 @@ A **run** is one model, defined by (ladder, scheme, size, $\eta$, $\sigma$, seed
 
 ### 6.0 Order of work (agreed 2026-11-27)
 
-Nothing is skipped. Steps 1 and 3 run on the Mac; everything else runs on Della. The FineWeb-Edu download and tokenization (step 4) can run while the smoke test and pilot are in progress. On Della, the Fig. 2 sweep phases can overlap with the Ladder A gate (A0) once F2-η seed 0 is in.
+Nothing is skipped. Steps 1 and 3 run on the Mac; everything else runs on Della. The FineWeb-Edu download (step 4) can run while the smoke test is in progress. On Della, the Fig. 2 sweep phases can overlap with the Ladder A gate (A0) once F2-η seed 0 is in.
 
 1. **CPU unit tests** (seconds; plan 5.1): parameterization table, base-model equivalence of all schemes, ALiBi kernel, grad accumulation, bit-exact resume, data order, Eq. 46 and $\lambda(\tau)$.
 2. **Smoke test, now on one Della GPU** (decided 2026-11-27, so the Mac stays free; `slurm/smoke.slurm`, under an hour expected; plan 5.2). It comes before the pilot and before A0, and also exercises the real Slurm, CUDA, bf16 and compiled-attention paths. It checks that the whole pipeline runs end to end at toy size ($N = 64$, TinyStories tokenized with the GPT-2 tokenizer, sequences of 128-256 tokens), not any science:
@@ -446,7 +446,7 @@ Nothing is skipped. Steps 1 and 3 run on the Mac; everything else runs on Della.
    - every run goes through the same `run_line` entry point the array jobs use, then `collect_results.py`; plots are drawn on the Mac from the copied results;
    - it passes if every stage runs, the curves look sane, the coordinate sweeps show the expected trends, coordinate logs are written, and the per-block rows (E2) come out.
 3. **Dual code audit** against the paper, Table 1 and this note (done 2026-11-27, fixes applied, §7 item 16). Then the first commit and the push to the public GitHub repo.
-4. **Della setup** (manual mode): SSH connection, then one new folder `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (the lab's member folder is named `shaunak`, not the NetID) holding the repo clone, a Python venv, data, runs, results and every cache (`slurm/della_env.sh`); copy the TinyStories tokens for the smoke test; download part of FineWeb-Edu (~4B tokens) and tokenize it. Then the smoke test (step 2) on Della.
+4. **Della setup** (manual mode): SSH connection, then one new folder `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (the lab's member folder is named `shaunak`, not the NetID) holding the repo clone, a Python venv, data, runs, results and every cache (`slurm/della_env.sh`); copy the TinyStories tokens for the smoke test; download llm.c's GPT-2-tokenized FineWeb-Edu shards (5.8 GB) and check them. Then the smoke test (step 2) on Della.
 5. **Della pilot** (plan 5.4): throughput and memory per depth, one forced requeue/resume, grad-clip comparison part 2 (Ladder A settings), and the clipping decision for Fig. 3.
 6. **Fig. 2 ladder (F2):** F2A0 gate → F2-η (seed 0) → F2-seeds → look at the results together → F2-σ.
 7. **Ladder A (Fig. 3):** A0 gate → A1 → A2 → A3.
@@ -596,8 +596,8 @@ Each doubling of $N$ and $L$ multiplies non-embedding params by 8 and FLOPs by a
 
 The paper says nothing about checkpoints. Every run keeps a rolling resume checkpoint (full state, overwritten every 30 min, deleted when the run finishes). Beyond that:
 - **No saved models at all** (no final weights, no intermediate snapshots). The questions here (loss vs $\eta$ across depth, coordinate behaviour) are answered by the logged losses and the in-run coordinate statistics (§5.3b). A run is fully determined by its config, seed and git commit, so any model we want later (for the blog or for analysis) is retrained: at most about 1.5 A100-hours for a Fig. 2 run, equal to the original up to normal GPU numerical noise.
-- **Data:** download only part of FineWeb-Edu sample-10BT (about 6 of its parquet files, roughly 4B tokens; the largest run needs 2.5B and every run still sees non-repeating data), and delete the raw download once the tokenized copy is checked (with your yes).
-- **Where:** `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/`, inside the lab's shared 5 TiB group space (480 GiB used on 2026-11-27, per `checkquota`). Expected use: about 20 GB steady, about 50 GB at the peak (tokens ~8 GB, raw download ~15 GB until deleted, environment ~8 GB, resume checkpoints of running jobs ≤ ~20 GB, results a few GB), i.e. about 1% of the group's space at most. Full recipe: `notes/suite03_recipe.md`.
+- **Data:** FineWeb-Edu already tokenized with GPT-2 by Karpathy's llm.c (28 training shards spread over the set plus the validation shard: 2.8B tokens, 5.8 GB, enough for the largest run's 2.54B). Every file is checked (header, token range, exact decode/re-encode round trip with our tokenizer) before use. Details: `notes/suite03_recipe.md` §5.
+- **Where:** `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/`, inside the lab's shared 5 TiB group space (480 GiB used on 2026-11-27, per `checkquota`). Expected use: about 12 GB (environment 5.7 GB, data 5.8 GB) plus temporary resume checkpoints of running jobs (≤ ~20 GB at the busiest), i.e. well under 1% of the group's space. Full recipe: `notes/suite03_recipe.md`.
 
 ### 6.6 Budget
 
@@ -607,7 +607,7 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 
 **Open.**
 
-1. **Della scratch space:** checked 2026-11-27 (group 480 GiB of 5 TiB); ours about 20 GB steady, 50 GB peak (§6.5).
+1. **Della scratch space:** checked 2026-11-27 (group 480 GiB of 5 TiB); ours about 12 GB plus temporary checkpoints (§6.5).
 2. **Fig. 3 clipping, final call.** Provisionally clip = 1.0 for every scheme in Ladders A and B (`FIG3_CLIP` in `make_configs.py`). The Della pilot's clip phase (Ladder A settings, $L\in\{16, 64\}$) confirms or overturns it.
 
 **Decided 2026-11-27.**

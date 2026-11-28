@@ -1,9 +1,12 @@
 """Token data: uint16 shards of GPT-2 tokens, seeded non-repeating sequence order, fixed validation set.
 
 Layout of a prepared dataset directory:
-    meta.json               {"tokenizer": "gpt2", "eot": 50256, "train_shards": [...], "val": "val.bin", ...}
-    train_000.bin ...       raw uint16 token streams (documents separated by the EOT token)
+    meta.json               {"tokenizer": "gpt2", "eot": 50256, "train_shards": [...], "val": "val.bin",
+                             "header_bytes": 0, ...}
+    train_000.bin ...       uint16 token streams (documents separated by the EOT token)
     val.bin                 held-out uint16 stream
+`header_bytes` (default 0) is skipped at the start of every file: llm.c's token shards begin with a 1024-byte
+header (256 int32: magic 20240520, version 1, token count, zeros) before the uint16 tokens.
 
 Training sequences are non-overlapping windows of T+1 tokens (stride T) that never cross a shard boundary.
 The visiting order is a permutation drawn from numpy's PCG64 with the run's data seed, so every run with
@@ -29,12 +32,13 @@ class TokenData:
         self.T = seq_len
         with open(os.path.join(data_dir, "meta.json")) as f:
             self.meta = json.load(f)
-        self.shards = [np.memmap(os.path.join(data_dir, s), dtype=np.uint16, mode="r")
+        off = int(self.meta.get("header_bytes", 0))
+        self.shards = [np.memmap(os.path.join(data_dir, s), dtype=np.uint16, mode="r", offset=off)
                        for s in self.meta["train_shards"]]
         self.n_seq_per_shard = np.array([(len(s) - 1) // seq_len for s in self.shards], dtype=np.int64)
         self.cum = np.concatenate([[0], np.cumsum(self.n_seq_per_shard)])
         self.n_seq = int(self.cum[-1])
-        self.val = np.memmap(os.path.join(data_dir, self.meta["val"]), dtype=np.uint16, mode="r")
+        self.val = np.memmap(os.path.join(data_dir, self.meta["val"]), dtype=np.uint16, mode="r", offset=off)
         self._perm_cache = {}
 
     @property

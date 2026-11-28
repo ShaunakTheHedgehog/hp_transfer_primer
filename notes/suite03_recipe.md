@@ -31,12 +31,12 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 - Attention: PyTorch FlexAttention with ALiBi as a `score_mod`, compiled (inside `torch.compile` of the model during training; a separately compiled copy when called eagerly). CPU tests use SDPA with an explicit ALiBi bias.
 
 ## 5. Data
-- **Main runs: FineWeb-Edu `sample/10BT`, files `000_00000.parquet` … `005_00000.parquet`** (6 of 14 files, 12.9 GB, roughly 4.5B tokens; exact count recorded in `meta.json` after tokenizing). Downloaded on a Della login node (compute nodes have no internet) into `$HPTP_RAW/fineweb-edu`:
-  `hf download HuggingFaceFW/fineweb-edu --repo-type dataset --include "sample/10BT/00[0-5]_00000.parquet" --local-dir $HPTP_RAW/fineweb-edu`
-- Tokenization (`scripts/prepare_data.py fineweb`, Slurm job `slurm/prepare_data.slurm`, 32 CPUs): GPT-2 BPE via tiktoken, `encode_ordinary` per document plus an end-of-text token (50256); one uint16 shard per parquet file, into `$HPTP_DATA`.
-- **Validation split:** the first ≥ 20M tokens of whole documents of the last file (`005`), removed from its training shard; fixed for all runs. Final validation loss uses the whole split; periodic evals use its first 1M tokens.
-- Training sequences: non-overlapping windows of 2049 tokens that never cross a shard boundary; visiting order = a PCG64 permutation of all windows seeded by the run seed; each window used at most once per run.
-- Raw parquet files are deleted after the tokenized data is checked (separate approval).
+- **Main runs: FineWeb-Edu, pre-tokenized with GPT-2 by Karpathy's llm.c** (`karpathy/fineweb-edu-100B-gpt2-token-shards` on Hugging Face, ODC-BY; made by llm.c's `dev/data/fineweb.py` from FineWeb-Edu `sample-100BT` with `tiktoken.get_encoding("gpt2").encode_ordinary`, i.e. the same tokenizer as ours). Each file: a 1024-byte header (256 int32: magic 20240520, version 1, token count) followed by uint16 tokens; the end-of-text token (50256) comes *before* each document. Shards hold 100M tokens.
+- **Files used:** the validation shard `edu_fineweb_val_000000.bin` plus 28 training shards spread evenly over #1-#998 (`python scripts/prepare_data.py llmc-files --n-train 28`: 1, 38, 75, …, 961, 998): 2.8B training tokens (the largest planned run reads 2.54B), 5.8 GB on disk, nothing else kept. Downloaded on a Della login node straight into `$HPTP_DATA` with `hf download karpathy/fineweb-edu-100B-gpt2-token-shards --repo-type dataset --local-dir $HPTP_DATA --include <each file>`.
+- **Checks before use** (`python scripts/prepare_data.py llmc --out $HPTP_DATA --n-train 28`, which then writes `meta.json` with `header_bytes: 1024`): header magic/version, header token count = file size, all token ids < 50257, end-of-text rate, and three whole documents per file decoded with our GPT-2 tokenizer and re-encoded to exactly the same tokens.
+- **Validation split:** the first 20M tokens of the validation shard (9765 windows), fixed for all runs; periodic evals use its first 1M tokens.
+- Training sequences: non-overlapping windows of 2049 tokens that never cross a shard boundary; visiting order = a PCG64 permutation of all windows seeded by the run seed; each window used at most once per run (the code stops if a run would need more).
+- *Superseded 2026-11-28:* downloading FineWeb-Edu `sample/10BT` parquet files and tokenizing them ourselves (`scripts/prepare_data.py fineweb`, `slurm/prepare_data.slurm`, still in the repo).
 - **Smoke test only:** TinyStoriesV2-GPT4 validation text, tokenized the same way (`scripts/prepare_data.py tinystories`, 300k validation tokens), sequences of 128-256 tokens.
 
 ## 6. Run sizing
@@ -67,7 +67,7 @@ Seeds: a seed fixes the init and the data order; every run in a sweep with the s
 
 ## 9. Compute environment
 - Local: MacBook (M3, MPS), Python venv `.venv-hptp`, PyTorch 2.15; unit tests only.
-- Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~20 GB steady, ~50 GB peak. Software (set up 2026-11-27): module `anaconda3/2026.7` → Python 3.14.6; venv with PyTorch 2.15.0+cu132 (CUDA 13.2), numpy, pandas, pyarrow, tiktoken, matplotlib, pytest, huggingface_hub, `pip install -e repo`; installed with `--no-cache-dir`; 82 unit tests pass on Della. Login node GPU: A100-PCIE-40GB, driver 615.71. venv size 5.7 GB.
+- Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~12 GB (venv 5.7 GB, data 5.8 GB) plus temporary resume checkpoints of running jobs (≤ ~20 GB at the busiest). Software (set up 2026-11-27): module `anaconda3/2026.7` → Python 3.14.6; venv with PyTorch 2.15.0+cu132 (CUDA 13.2), numpy, pandas, pyarrow, tiktoken, matplotlib, pytest, huggingface_hub, `pip install -e repo`; installed with `--no-cache-dir`; 82 unit tests pass on Della. Login node GPU: A100-PCIE-40GB, driver 615.71. venv size 5.7 GB.
 - Jobs: one GPU per run; MIG slices for small runs, A100-40GB (`gpu40`) for mid-size, full A100s for L = 128; array jobs throttled (`slurm/submit_s3.sh`); logs in `logs_<tag>/`.
 
 ## 10. How to reproduce a phase (from `repo/` on Della)
@@ -82,9 +82,10 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 
 ## 11. Decisions log
 - 2026-11-24: paper-faithful architecture; FineWeb-Edu + GPT-2 tokenizer; one GPU per run; public repo; Della in manual mode.
-- 2026-11-27: Fig. 2 before Fig. 3; 8-value η grid; σ row after review; paired seeds; Eq. 46 with the paper's FLOP count; coordinate checks with each ladder's own settings plus in-run logging; full 20M-token validation; precision as in §4; FlexAttention; clipping as in §3; dual code audit with all findings fixed (`.audit/20261127-2002/REPORT.md`); smoke test on Della; Della folder `shaunak/hptp_primer`; partial FineWeb-Edu download; no saved models.
+- 2026-11-27: Fig. 2 before Fig. 3; 8-value η grid; σ row after review; paired seeds; Eq. 46 with the paper's FLOP count; coordinate checks with each ladder's own settings plus in-run logging; full 20M-token validation; precision as in §4; FlexAttention; clipping as in §3; dual code audit with all findings fixed (`.audit/20261127-2002/REPORT.md`); smoke test on Della; Della folder `shaunak/hptp_primer`; no saved models.
+- 2026-11-28: FineWeb-Edu from llm.c's GPT-2 token shards (28 train shards + validation, 5.8 GB) instead of downloading and tokenizing parquet files.
 
 ## 12. Run log
 | Date | Phase | Git commit | Slurm job IDs | GPU | Status / notes |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-11-27 | smoke (smoke, smoke_f2, smoke_cdepth, smoke_cwidth) on TinyStories | 78ffa93 | 18512630 | 1× A100-40GB (gpu40) | submitted |
