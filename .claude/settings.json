@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/della_guard.py",
+            "timeout": 10,
+            "onFailure": "block",
+            "statusMessage": "Checking Della command guard"
+          }
+        ]
+      }
+    ]
+  }
+}

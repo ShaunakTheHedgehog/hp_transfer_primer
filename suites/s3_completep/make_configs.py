@@ -182,16 +182,11 @@ def phase_configs(phase: str, args) -> list[dict]:
                                          n_base=64, l_base=2, seq_len=128, dtype="fp32",
                                          gpu_class="local", grad_ckpt=False))
     elif phase == "pilot":
-        for L in (2, 8, 16, 64, 128):
-            d = train_cfg("pilot", "completep", A_N, L, 2.0 ** -8, 0, max_steps=200, eval_points=1,
-                          eval_tokens_final=2_000_000, snapshots="", **A_KW)
-            if L == 8:
-                d["gpu_class"], d["micro_batch"] = "mig", 2
-            elif L >= 64:
-                d["gpu_class"] = "full"
-            else:
-                d["gpu_class"] = "full"
-            out.append(d)
+        # 200 steps with the exact Fig. 2 settings on the GPU class each depth gets in F2eta (MIG up to L = 32,
+        # 40 GB A100 above): measures speed and memory before the overnight sweep
+        for L in (2, 32, 64, 128):
+            out.append(train_cfg("pilot", "completep", A_N, L, 2.0 ** -8, 0, max_steps=200, eval_points=1,
+                                 eval_tokens_final=2_000_000, snapshots="", **F2_KW))
     elif phase == "requeue":
         out.append(train_cfg("requeue", "completep", A_N, 16, 2.0 ** -8, 0, max_steps=3000, ckpt_every_min=2,
                              eval_points=1, eval_tokens_final=2_000_000, gpu_class="full_short", snapshots="",
