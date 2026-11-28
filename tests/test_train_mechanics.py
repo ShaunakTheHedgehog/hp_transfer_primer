@@ -120,6 +120,16 @@ def _cfg(tmp_path, tiny_data, tag, **kw):
     return tr.RunConfig.from_dict(d)
 
 
+def test_large_finite_loss_is_not_divergence(tmp_path, tiny_data):
+    """Audit 2026-11-28 item 1: a run that starts far above ln V (large sigma) but stays finite must train to its
+    last step and report a real validation loss (the old rule stopped anything above 1.5 ln V at step 0)."""
+    r = tr.train(_cfg(tmp_path, tiny_data, "bigsig", sigma=4.0, eta=2 ** -8), device=torch.device("cpu"),
+                 dtype_override=torch.float64)
+    curves = pd.read_parquet(tmp_path / "runs_bigsig" / "test" / "t_bigsig" / "curves.parquet")
+    assert curves.train_loss.iloc[0] > 1.5 * math.log(256)            # would have tripped the old rule
+    assert r["steps_done"] == 30 and not r["diverged"] and math.isfinite(r["val_loss"])
+
+
 def test_train_end_to_end_and_resume_is_exact(tmp_path, tiny_data):
     dev = torch.device("cpu")
     full = tr.train(_cfg(tmp_path, tiny_data, "full"), device=dev, dtype_override=torch.float64)

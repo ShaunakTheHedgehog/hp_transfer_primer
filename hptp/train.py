@@ -334,7 +334,9 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
             gv = gnf.item()
             row = dict(step=t, tokens=(t + 1) * B * T, lr=cfg.eta * f, train_loss=lv, grad_norm=gv,
                        wall=st["train_secs"] + time.time() - t0)   # differences give throughput without compile
-            if not math.isfinite(lv) or lv > 1.5 * math.log(cfg.vocab_size):
+            # diverged = the loss became non-finite (user decision 2026-11-28); a run whose loss is finite but
+            # large (e.g. ~18.8 at init for sigma = 2^-2) keeps training and reports its final validation loss
+            if not math.isfinite(lv):
                 st["diverged"] = True
                 st["curves"].append(row)
                 print(f"[diverged] step {t} loss {lv}", flush=True)

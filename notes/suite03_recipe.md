@@ -51,13 +51,13 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 | pilot, requeue, clip | throughput/memory per depth; forced requeue; clip vs no clip (Ladder A settings, L ∈ {16, 64}, η ∈ {2^-8, 2^-6}) | 200 steps / short |
 | F2A0 | Fig. 2 coordinate gate | N = 256, L = 2..256, 3 schemes × 3 seeds, 10 steps, constant η = 2^-8, σ = 0.02, B = 128, λ = 0, no clip |
 | **F2eta** | **Fig. 2 top row** | N = 256, L ∈ {2,4,8,16,32,64,128}, η = 2^-11..2^-4 (8), σ = 0.02, seed 0; 300M tokens = 1144 steps × 128 × 2048; warmup 114 steps; λ = 0; no clip; L = 2 run once (schemes identical) |
-| F2seeds | error bars | seeds 1, 2 at the 3 best η per (scheme, L) |
+| F2seeds | error bars (**deferred**, 2026-11-28: single seed for now) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | F2sigma | Fig. 2 bottom row (after reviewing F2eta) | σ = 2^-10..2^-2 (9) at η = 2^-8, seed 0, else as F2eta |
 | A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ, clip 1.0 |
-| **A1, A2, A3** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ, clip 1.0; A1: η = 2^-11..2^-5 at L ≤ 64, seed 0; A2: seeds 1, 2 at the 3 best η; A3: L = 128 at 3-4 η |
+| **A1, A2, A3** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ, clip 1.0; A1: η = 2^-11..2^-5 at L ≤ 64, seed 0; A2 (**deferred**): seeds 1, 2 at the 3 best η; A3: L = 128 at 3-4 η |
 | B0-B3 | Ladder B (fixed N/L = 32) | base (64, 2), d_head 32, SP/µP/CompleteP, rungs (64,2)..(512,16) |
 
-Seeds: a seed fixes the init and the data order; every run in a sweep with the same seed shares both (paired comparisons across η and schemes).
+Seeds: a seed fixes the init and the data order; every run in a sweep with the same seed shares both (paired comparisons across η and schemes). **All main sweeps use seed 0 only** (decision 2026-11-28); the extra-seed phases (F2seeds, A2) are deferred.
 
 ## 8. What every run records
 - `results/<phase>/<run_id>.parquet`: full config, sizes, λ, final validation loss, final train loss, grad-norm stats, clipped fraction, spikes, throughput, MFU, git commit.
@@ -84,6 +84,7 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 - 2026-11-24: paper-faithful architecture; FineWeb-Edu + GPT-2 tokenizer; one GPU per run; public repo; Della in manual mode.
 - 2026-11-27: Fig. 2 before Fig. 3; 8-value η grid; σ row after review; paired seeds; Eq. 46 with the paper's FLOP count; coordinate checks with each ladder's own settings plus in-run logging; full 20M-token validation; precision as in §4; FlexAttention; clipping as in §3; dual code audit with all findings fixed (`.audit/20261127-2002/REPORT.md`); smoke test on Della; Della folder `shaunak/hptp_primer`; no saved models.
 - 2026-11-28: η* (and σ*) = the best grid point with the lowest seed-averaged loss, no parabola fit; intervals by bootstrapping over seeds.
+- 2026-11-28 (after the second dual audit, `.audit/20261128-0129/REPORT.md`): (1) a run counts as diverged only when its loss becomes non-finite; finite-but-large losses train to the end and report their real validation loss (the old extra cap of 1.5 ln V would have stopped every σ = 2^-2 run at step 0). (2) **Single seed (0) for all main sweeps**, paired across η and schemes; η* = the grid point with the lowest loss, no error bars for now. This matches the paper, which reports no seeds or error bars for Fig. 2/3, and its public code (EleutherAI/nanoGPT-mup, branch `completep`), which uses one fixed seed per run; only its coordinate checks use 3 seeds, as ours do. The bootstrap in `plot_fig3.py` resamples seeds independently per η (audit item 2) and must be made paired before any multi-seed analysis. (3) No paper-exact Fig. 7 phase: the per-ladder coordinate gates (F2A0, A0, B0) and the smoke test cover the Fig. 7 behavior.
 - 2026-11-28: FineWeb-Edu from llm.c's GPT-2 token shards (28 train shards + validation, 5.8 GB) instead of downloading and tokenizing parquet files.
 - 2026-11-28: Fig. 2 hardware per depth from measured speeds (`F2_HW` in make_configs.py): L≤32 on MIG 1g.10gb slices at micro-batch 4; L=64 (micro 8, for memory headroom) and L=128 (micro 8, no gradient checkpointing) on whole A100-40GB cards (`nomig&gpu40`), never 3g.40gb slices. GPU memory peaks ≤ 63% of the card (≤ 5.4 of 9.5 GB on MIG); `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. Time limits = 3× expected training time + 1 h (`tlim_h` note; Della gpu-short QOS allows 24 h); a run that still hits its limit checkpoints and requeues.
 
