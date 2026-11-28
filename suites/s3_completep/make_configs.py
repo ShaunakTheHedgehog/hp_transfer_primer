@@ -197,8 +197,9 @@ def phase_configs(phase: str, args) -> list[dict]:
                 d["micro_batch"] = mb
                 d["run_id"] += f"_mb{mb}"
                 out.append(d)
-    elif phase == "requeue":
-        out.append(train_cfg("requeue", "completep", A_N, 16, 2.0 ** -8, 0, max_steps=3000, ckpt_every_min=2,
+    elif phase in ("requeue", "requeue2"):
+        # requeue2: same test under a new run name, so it cannot resume an old checkpoint and must hit the limit
+        out.append(train_cfg(phase, "completep", A_N, 16, 2.0 ** -8, 0, max_steps=3000, ckpt_every_min=2,
                              eval_points=1, eval_tokens_final=2_000_000, gpu_class="full_short", snapshots="",
                              **A_KW))
     elif phase == "clip":

@@ -21,7 +21,7 @@ cd "${ROOT}/repo" || exit 1
 source slurm/della_env.sh >/dev/null
 set -euo pipefail          # strict mode only after sourcing (the module system is not written for it)
 
-ok_phase() { [[ "$1" =~ ^(pilot|mbprobe|requeue|clip|F2A0|F2eta|F2sigma|F2seeds|F2x|A0|A1|A2|A3|A1x|B0|B1|B2|B3|B1x)$ ]] \
+ok_phase() { [[ "$1" =~ ^(pilot|mbprobe|requeue|requeue2|clip|F2A0|F2eta|F2sigma|F2seeds|F2x|A0|A1|A2|A3|A1x|B0|B1|B2|B3|B1x)$ ]] \
              || { echo "refused: unknown phase '$1'"; exit 2; }; }
 ok_name()  { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "refused: bad name '$1'"; exit 2; }; }
 
