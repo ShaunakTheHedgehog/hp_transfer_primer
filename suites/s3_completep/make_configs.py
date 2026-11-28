@@ -88,16 +88,18 @@ MICRO = {"mig": 2, "gpu40": 8, "full": 4}
 #   "full" = whole A100 40GB (constraint nomig&gpu40; the "gpu40" class can land on slow 3g.40gb MIG slices).
 #   Measured: L=2 (mig, micro 2: 131k), L=32 (mig, micro 4: 34k), L=64 (full, micro 16: 121k), L=128 (full,
 #   micro 8, no grad checkpointing: 57k at 24.8 GB; with it 27.6k; micro 16 without it runs out of memory).
+#   L=64 uses micro 8 (14.9 GB, 110k) rather than 16 (28.5 GB, 121k) for memory headroom.
 #   L=32 on a whole A100 (micro 16) runs 224k, but uses ~7x the hardware of a 1g.10gb slice: kept on MIG.
-#   L=4/8/16 are conservative interpolations. Time limit = 2 x expected hours + 0.5 h (requeue covers overruns).
+#   L=4/8/16 are conservative interpolations. Time limit = 3 x expected training hours + 1 h (compile, the 20M-token
+#   final eval and 10 periodic evals, slow nodes); still well under Della's 24 h gpu-short QOS. Requeue covers overruns.
 F2_HW = {2: ("mig", 4, False, 120e3), 4: ("mig", 4, False, 90e3), 8: ("mig", 4, False, 65e3),
-         16: ("mig", 4, False, 45e3), 32: ("mig", 4, False, 34e3), 64: ("full", 16, False, 120e3),
+         16: ("mig", 4, False, 45e3), 32: ("mig", 4, False, 34e3), 64: ("full", 8, False, 110e3),
          128: ("full", 8, False, 55e3)}
 
 
 def f2_hardware(L, tokens):
     cls, micro, ckpt, tps = F2_HW[L]
-    return cls, micro, ckpt, 2.0 * tokens / tps / 3600 + 0.5
+    return cls, micro, ckpt, 3.0 * tokens / tps / 3600 + 1.0
 
 
 def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base, clip=None, **over):

@@ -110,7 +110,7 @@ def test_fig2_configs(tmp_path):
         cls, micro, ckpt, tps = mc_hw()[c["L"]]
         assert (c["gpu_class"], c["micro_batch"], c["grad_ckpt"]) == (cls, micro, ckpt)
         tl = float(c["notes"].split("tlim_h=")[1].split(";")[0])
-        assert abs(tl - (2 * c["tokens"] / tps / 3600 + 0.5)) < 0.01 and tl <= 24
+        assert abs(tl - (3 * c["tokens"] / tps / 3600 + 1.0)) < 0.01 and tl <= 24
     probe = _make("mbprobe2", tmp_path)                                  # probes keep their own class, no tlim
     assert all(c["gpu_class"] == "full" and not c["grad_ckpt"] and "tlim_h" not in c["notes"] for c in probe)
     a0 = {(c["L"], c["scheme"], c["seed"]): c for c in _make("F2A0", tmp_path)}
