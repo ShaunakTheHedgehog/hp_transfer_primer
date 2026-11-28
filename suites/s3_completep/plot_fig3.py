@@ -5,7 +5,7 @@
 
 Panels 1-3: val loss vs eta, one curve per depth (mean over seeds where several exist, band = min/max).
 Panel 4:    val loss at eta*(L_base) vs depth, one line per scheme (the paper's "Loss at optimal eta for L = L_base").
-Extra:      fitted eta*(L) per scheme with a bootstrap CI over seeds (flat = transfer), and loss at each
+Extra:      eta*(L) = best grid point per scheme, with a bootstrap interval over seeds (flat = transfer), and loss at each
             depth's own best eta vs depth.
 Ladder B is plotted the same way with x = rung (N, L).
 
@@ -54,24 +54,22 @@ def load(paths, xvar="eta"):
     return df, [s for s in schemes if s in set(df.scheme)]
 
 
-def parabola_opt(x, y):
-    i = int(np.argmin(y))
-    if i == 0 or i == len(x) - 1 or not np.all(np.isfinite(y[i - 1:i + 2])):
-        return float(x[i])
-    a, b, _ = np.polyfit(x[i - 1:i + 2], y[i - 1:i + 2], 2)
-    return float(-b / (2 * a)) if a > 0 else float(x[i])
+def grid_opt(x, y):
+    """eta* = the grid point with the lowest (seed-mean) loss; diverged runs count as +inf. No fitting."""
+    return float(x[int(np.argmin(y))])
 
 
 def bootstrap_opt(cell: pd.DataFrame, n_boot=500, rng=None):
-    """eta* (log2) with a 90% CI: resample seeds independently at every eta, refit the parabola."""
+    """eta* (log2 grid point) with a 90% interval: resample seeds independently at every eta, take the grid
+    argmin again. With one seed per eta the interval collapses to the point."""
     rng = rng or np.random.default_rng(0)
     by = {x: g.v.values for x, g in cell.groupby("x")}
     xs = np.array(sorted(by))
-    point = parabola_opt(xs, np.array([np.mean(by[x]) for x in xs]))
+    point = grid_opt(xs, np.array([np.mean(by[x]) for x in xs]))
     boots = []
     for _ in range(n_boot):
         ys = np.array([np.mean(rng.choice(by[x], size=len(by[x]))) for x in xs])
-        boots.append(parabola_opt(xs, ys))
+        boots.append(grid_opt(xs, ys))
     return point, np.percentile(boots, 5), np.percentile(boots, 95)
 
 
@@ -104,11 +102,10 @@ def plot(df, schemes, out, title, xvar="eta"):
             ax.plot(x, np.clip(y, None, yhi), color=c, marker=m, ms=3.8, label=lab)
             bad = ~np.isfinite(y) | (y > yhi)
             ax.plot(x[bad], np.full(bad.sum(), yhi), ls="none", marker="x", ms=6, color=c, mew=1.6)
-            opt[(s, sz)] = bootstrap_opt(cell) if np.isfinite(y).sum() >= 3 else (np.nan, np.nan, np.nan)
+            opt[(s, sz)] = bootstrap_opt(cell) if np.isfinite(y).any() else (np.nan, np.nan, np.nan)
             p = opt[(s, sz)][0]
-            if np.isfinite(p):
-                ax.plot([p], [np.interp(p, x[np.isfinite(y)], y[np.isfinite(y)])], marker="*", ms=10, color=c,
-                        mec=BG, mew=0.8, zorder=5)
+            if np.isfinite(p):                       # star = the lowest grid point itself
+                ax.plot([p], [y[np.isclose(x, p)][0]], marker="*", ms=11, color=c, mec=BG, mew=0.8, zorder=5)
         ax.axvline(x_base_star, color=INK2, lw=0.8, ls=":")
         ax.set_title(LABEL[s], color=INK, fontsize=10)
         ax.set_xlabel(f"log2 {sym}")
@@ -145,8 +142,8 @@ def plot(df, schemes, out, title, xvar="eta"):
                     label=LABEL[s].split(" (")[0])
     ax.set_xticks([np.log2(sz[1]) for sz in sizes], [str(sz[1]) for sz in sizes])
     ax.set_xlabel("depth L")
-    ax.set_ylabel(f"fitted log2 {sym}*")
-    ax.set_title(f"{sym}* vs depth (flat = transfer), 90% CI", color=INK, fontsize=9)
+    ax.set_ylabel(f"log2 {sym}* (best grid point)")
+    ax.set_title(f"{sym}* vs depth (flat = transfer)", color=INK, fontsize=9)
     fig.suptitle(title, color=INK, fontsize=11, x=0.01, ha="left")
     fig.tight_layout()
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)

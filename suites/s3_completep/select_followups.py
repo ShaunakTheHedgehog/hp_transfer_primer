@@ -23,12 +23,9 @@ def _best(df_cell: pd.DataFrame):
     return g.index.values, g.values, int(np.argmin(g.values))
 
 
-def fitted_opt(x, y, i):
-    """Parabola in log2 eta through the argmin and its neighbours; edge -> the edge point."""
-    if i == 0 or i == len(x) - 1 or not np.all(np.isfinite(y[i - 1:i + 2])):
-        return float(x[i])
-    a, b, _ = np.polyfit(x[i - 1:i + 2], y[i - 1:i + 2], 2)
-    return float(-b / (2 * a)) if a > 0 else float(x[i])
+def best_grid(x, y, i):
+    """eta* = the best grid point (no fitting; decided 2026-11-28)."""
+    return float(x[i])
 
 
 def _cells(df, ladder):
@@ -113,7 +110,7 @@ def followups(phase, results_path, train_cfg, *, A_KW, B_KW, A_N, B_RUNGS, ETA_G
                 N, L = size_of(k)
                 if L >= 8:
                     x, y, i = _best(g)
-                    pts.append((math.log2(L), fitted_opt(x, y, i)))
+                    pts.append((math.log2(L), best_grid(x, y, i)))
             if len(pts) >= 2:
                 a, b = np.polyfit([p[0] for p in pts], [p[1] for p in pts], 1)
                 r = round(a * math.log2(target[1]) + b)

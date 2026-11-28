@@ -83,6 +83,7 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 ## 11. Decisions log
 - 2026-11-24: paper-faithful architecture; FineWeb-Edu + GPT-2 tokenizer; one GPU per run; public repo; Della in manual mode.
 - 2026-11-27: Fig. 2 before Fig. 3; 8-value η grid; σ row after review; paired seeds; Eq. 46 with the paper's FLOP count; coordinate checks with each ladder's own settings plus in-run logging; full 20M-token validation; precision as in §4; FlexAttention; clipping as in §3; dual code audit with all findings fixed (`.audit/20261127-2002/REPORT.md`); smoke test on Della; Della folder `shaunak/hptp_primer`; no saved models.
+- 2026-11-28: η* (and σ*) = the best grid point with the lowest seed-averaged loss, no parabola fit; intervals by bootstrapping over seeds.
 - 2026-11-28: FineWeb-Edu from llm.c's GPT-2 token shards (28 train shards + validation, 5.8 GB) instead of downloading and tokenizing parquet files.
 
 ## 12. Run log
@@ -94,3 +95,4 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 | 2026-11-28 | pilot results (partial) | d09ad7f | 18514187, 18514188 | | L=2 MIG: 131k tok/s (6.7 min); L=64 gpu40: 45.6k tok/s, MFU 8.5% (19.2 min), loss 10.9→5.3 in 200 steps; L=32 MIG and L=128 gpu40 still running |
 | 2026-11-28 | requeue test v2 (stop-file path; resumes the v1 checkpoint) | 6c0f9ab | 18515401 | full A100-40GB | submitted |
 | 2026-11-28 | F2A0 coordinate gate (72 runs) | 6c0f9ab | 18515402 | A100-40GB (gpu40) | submitted |
+| 2026-11-28 | mbprobe (60 steps, F2 settings; L=32 MIG micro 2/4/8; L=64, 128 gpu40 micro 4/8/16/32) | 494f8d9 | 18515520 (MIG), 18515521 (gpu40) | MIG; A100-40GB | submitted |
