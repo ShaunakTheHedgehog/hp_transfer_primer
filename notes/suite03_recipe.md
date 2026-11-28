@@ -67,7 +67,7 @@ Seeds: a seed fixes the init and the data order; every run in a sweep with the s
 
 ## 9. Compute environment
 - Local: MacBook (M3, MPS), Python venv `.venv-hptp`, PyTorch 2.15; unit tests only.
-- Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~20 GB steady, ~50 GB peak. Software versions and GPU types: *to be filled in at setup*.
+- Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~20 GB steady, ~50 GB peak. Software (set up 2026-11-27): module `anaconda3/2026.7` → Python 3.14.6; venv with PyTorch 2.15.0+cu132 (CUDA 13.2), numpy, pandas, pyarrow, tiktoken, matplotlib, pytest, huggingface_hub, `pip install -e repo`; installed with `--no-cache-dir`; 82 unit tests pass on Della. Login node GPU: A100-PCIE-40GB, driver 615.71. venv size 5.7 GB.
 - Jobs: one GPU per run; MIG slices for small runs, A100-40GB (`gpu40`) for mid-size, full A100s for L = 128; array jobs throttled (`slurm/submit_s3.sh`); logs in `logs_<tag>/`.
 
 ## 10. How to reproduce a phase (from `repo/` on Della)

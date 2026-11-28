@@ -35,5 +35,7 @@ export WANDB_MODE=offline
 export WANDB_DIR=${HPTP_RUNS}
 export WANDB_CONFIG_DIR=${HPTP_ROOT}/cache/wandb
 export WANDB_CACHE_DIR=${HPTP_ROOT}/cache/wandb
+export TMPDIR=${HPTP_ROOT}/cache/tmp                     # temporary files (tests, compiler) stay here too
+mkdir -p "${TMPDIR}"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
