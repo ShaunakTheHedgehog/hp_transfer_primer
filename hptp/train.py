@@ -284,6 +284,7 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
               f"wd={g['weight_decay']:.3g}", flush=True)
 
     _install_signal_handlers()
+    stop_file = os.environ.get("HPTP_STOP_FILE", "")      # created by slurm/run.slurm before the time limit
     stream = BatchStream(data, order, B, micro, st["step"], stop_step, device)
     t_last_ckpt = time.time()
     t0 = time.time()
@@ -310,6 +311,12 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
         gnorm = torch.nn.utils.clip_grad_norm_(params, max_norm)   # pre-clip total norm
         opt.step()
         opt.zero_grad(set_to_none=True)
+        if t == step_at_t0:
+            _install_signal_handlers()                    # again after the first (compiled) step, in case a
+                                                          # library replaced our handler during compilation
+        if stop_file and not _Stop.flag and os.path.exists(stop_file):
+            print(f"[stop file] {stop_file}: will checkpoint now", flush=True)
+            _Stop.flag = True
         if (t + 1) in coord_at:
             log_coords(t + 1)
         if (t + 1) in snap_at:

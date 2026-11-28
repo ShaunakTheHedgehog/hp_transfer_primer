@@ -9,7 +9,8 @@
 # Actions
 #   status                  your Slurm jobs (squeue --me) and the size of hptp_primer          [read-only]
 #   jobs  JOBID             accounting for one job: state, elapsed time, exit code             [read-only]
-#   tail  LOGDIR [N]        last N (default 30) lines of the newest log in repo/LOGDIR         [read-only]
+#   tail  LOGDIR [N] [PAT]  last N (default 30) lines of the newest log in repo/LOGDIR whose name contains PAT
+#                           (e.g. 18514191_0.err)                                               [read-only]
 #   space                   size of hptp_primer and its subfolders, plus checkquota            [read-only]
 #   pull                    git pull --ff-only of the repo clone                               [writes repo/]
 #   configs PHASE [FROM]    write the run configs of PHASE (FROM: collected parquet for follow-up phases)
@@ -36,7 +37,9 @@ case "${ACTION}" in
   tail)
     ok_name "${1:-}"
     n=${2:-30}; [[ "$n" =~ ^[0-9]+$ ]] || { echo "refused: N must be a number"; exit 2; }
-    f=$(ls -t "$1"/*.out "$1"/*.err 2>/dev/null | head -n 1)
+    pat=${3:-}
+    [[ -z "$pat" || "$pat" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "refused: bad pattern '$pat'"; exit 2; }
+    f=$(ls -t "$1"/*"${pat}"* 2>/dev/null | grep -E '\.(out|err)$' | head -n 1 || true)
     [ -n "$f" ] || { echo "no logs in repo/$1"; exit 1; }
     echo "== $f"; tail -n "$n" "$f" ;;
   space)

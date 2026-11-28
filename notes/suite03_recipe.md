@@ -89,3 +89,5 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 | Date | Phase | Git commit | Slurm job IDs | GPU | Status / notes |
 |---|---|---|---|---|---|
 | 2026-11-27 | smoke (smoke, smoke_f2, smoke_cdepth, smoke_cwidth) on TinyStories | 78ffa93 (e533834 pulled while running; data-loader change does not affect TinyStories) | 18512630 | 1× A100-PCIE-40GB, della-l01g5 | COMPLETED in 28:20, 258/258 runs ok, 0 diverged, no errors. Depth coordinate check matches Fig. 7 (SP/µP grows, α=0.5 and CompleteP flat at η=2^-8); per-block Desideratum-2 rows collapse for α∈{0.5,1}; laziness ratio flat for CompleteP, ∝ L^-0.7 for α=0.5 (Fig. 6); width check: SP blows up, µP/CompleteP flat. Figures: results/smoke_della/figs. Warnings only: Triton FP-fusion default notice (now pinned), torch.jit.script on Python 3.14. |
+| 2026-11-28 | pilot (200 steps, F2 settings, CompleteP, η=2^-8, L ∈ {2, 32} on MIG, {64, 128} on gpu40) | d09ad7f | 18514187 (MIG), 18514188 (gpu40) | MIG 1g.10gb; A100-40GB | submitted |
+| 2026-11-28 | requeue test (L=16, Fig. 3 settings, 12-min limit, forced requeues) | d09ad7f | 18514191 | full A100-40GB | submitted |

@@ -144,6 +144,24 @@ def test_train_end_to_end_and_resume_is_exact(tmp_path, tiny_data):
     assert tr.train(cfg, device=dev) is None
 
 
+def test_stop_file_requeue_is_exact(tmp_path, tiny_data, monkeypatch):
+    """slurm/run.slurm creates $HPTP_STOP_FILE before the time limit: the run checkpoints and exits 99, and the
+    resumed run matches an uninterrupted one exactly (the path used when a forwarded signal is lost)."""
+    dev = torch.device("cpu")
+    full = tr.train(_cfg(tmp_path, tiny_data, "sf_full"), device=dev, dtype_override=torch.float64)
+    stop = tmp_path / "stop_file"
+    stop.touch()
+    monkeypatch.setenv("HPTP_STOP_FILE", str(stop))
+    cfg = _cfg(tmp_path, tiny_data, "sf")
+    with pytest.raises(SystemExit) as e:
+        tr.train(cfg, device=dev, dtype_override=torch.float64)
+    assert e.value.code == tr.REQUEUE_EXIT
+    tr._Stop.flag = False
+    stop.unlink()                                   # run.slurm removes it when the requeued task starts
+    res = tr.train(cfg, device=dev, dtype_override=torch.float64)
+    assert res["steps_done"] == 30 and res["val_loss"] == pytest.approx(full["val_loss"], abs=1e-12)
+
+
 def test_snapshots_and_coord_logging(tmp_path, tiny_data):
     r = tr.train(_cfg(tmp_path, tiny_data, "snap", snapshots="0.1,0.5,1.0", snapshot_dtype="bf16",
                       snapshot_opt=True, coord_probe_len=16), device=torch.device("cpu"))
