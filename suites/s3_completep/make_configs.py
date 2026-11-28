@@ -197,6 +197,16 @@ def phase_configs(phase: str, args) -> list[dict]:
                 d["micro_batch"] = mb
                 d["run_id"] += f"_mb{mb}"
                 out.append(d)
+    elif phase == "mbprobe2":
+        # follow-up probe on whole A100s (no MIG): L = 128 without gradient checkpointing (mbprobe: 14.7 GB at
+        # micro 8 with it on), and L = 32 at micro 16 to compare against its 10 GB MIG slice
+        for L, mb in ((128, 8), (128, 16), (32, 16)):
+            d = train_cfg("mbprobe2", "completep", A_N, L, 2.0 ** -8, 0, max_steps=60, eval_points=1,
+                          eval_tokens_final=200_000, log_every=5, snapshots="", coord_log=False,
+                          gpu_class="full", grad_ckpt=False, **F2_KW)
+            d["micro_batch"] = mb
+            d["run_id"] += f"_mb{mb}_nockpt"
+            out.append(d)
     elif phase in ("requeue", "requeue2"):
         # requeue2: same test under a new run name, so it cannot resume an old checkpoint and must hit the limit
         out.append(train_cfg(phase, "completep", A_N, 16, 2.0 ** -8, 0, max_steps=3000, ckpt_every_min=2,
