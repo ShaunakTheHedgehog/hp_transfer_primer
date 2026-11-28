@@ -187,6 +187,16 @@ def phase_configs(phase: str, args) -> list[dict]:
         for L in (2, 32, 64, 128):
             out.append(train_cfg("pilot", "completep", A_N, L, 2.0 ** -8, 0, max_steps=200, eval_points=1,
                                  eval_tokens_final=2_000_000, snapshots="", **F2_KW))
+    elif phase == "mbprobe":
+        # micro-batch probe: 60 steps with F2 settings; speed and peak memory per micro-batch size (OOM = too big)
+        for L, cls, micros in ((32, "mig", (2, 4, 8)), (64, "gpu40", (4, 8, 16, 32)), (128, "gpu40", (4, 8, 16, 32))):
+            for mb in micros:
+                d = train_cfg("mbprobe", "completep", A_N, L, 2.0 ** -8, 0, max_steps=60, eval_points=1,
+                              eval_tokens_final=200_000, log_every=5, snapshots="", coord_log=False,
+                              gpu_class=cls, **F2_KW)
+                d["micro_batch"] = mb
+                d["run_id"] += f"_mb{mb}"
+                out.append(d)
     elif phase == "requeue":
         out.append(train_cfg("requeue", "completep", A_N, 16, 2.0 ** -8, 0, max_steps=3000, ckpt_every_min=2,
                              eval_points=1, eval_tokens_final=2_000_000, gpu_class="full_short", snapshots="",

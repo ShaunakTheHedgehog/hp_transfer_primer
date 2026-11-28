@@ -64,7 +64,7 @@ def _make(phase, tmp_path, from_results=None):
 def test_phase_counts_and_validity(tmp_path):
     exp = {"A0": 72, "F2A0": 72, "A1": 112, "B1": 112, "F2eta": 8 + 3 * 6 * 8, "F2sigma": 9 + 3 * 6 * 9,
            "smoke": 54, "smoke_coord": 42, "smoke_f2": 6 + 3 * 3 * 6, "smoke_cdepth": 7 * 3 * 2 * 2,
-           "smoke_cwidth": 5 * 3 * 2 * 2, "clip": 16, "pilot": 4, "requeue": 1}
+           "smoke_cwidth": 5 * 3 * 2 * 2, "clip": 16, "pilot": 4, "mbprobe": 11, "requeue": 1}
     for ph, n in exp.items():
         cfgs = _make(ph, tmp_path)
         assert len(cfgs) == n, ph

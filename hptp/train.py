@@ -332,7 +332,8 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
         if t % cfg.log_every == 0 or last or t in eval_steps:
             lv = loss_acc.item() / accum
             gv = gnf.item()
-            row = dict(step=t, tokens=(t + 1) * B * T, lr=cfg.eta * f, train_loss=lv, grad_norm=gv)
+            row = dict(step=t, tokens=(t + 1) * B * T, lr=cfg.eta * f, train_loss=lv, grad_norm=gv,
+                       wall=st["train_secs"] + time.time() - t0)   # differences give throughput without compile
             if not math.isfinite(lv) or lv > 1.5 * math.log(cfg.vocab_size):
                 st["diverged"] = True
                 st["curves"].append(row)
@@ -400,6 +401,8 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
            "frac_clipped": (st["n_clipped"] + n_clip.item()) / n_steps_stats,
            "n_spikes": st["n_spikes"], "train_secs": st["train_secs"], "tok_per_s": tok_s,
            "mfu_a100": fpt * tok_s / A100_BF16_PEAK,
+           "peak_mem_gb": (torch.cuda.max_memory_allocated() / 2**30) if cuda else float("nan"),
+           "tok_per_s_steady": _steady_rate(st["curves"], B * T),
            "n_snapshots": len([n for n in snap_at if n <= steps_done]), "n_coord_points": len(st["coords"])}
     if st["coords"]:
         last_c = st["coords"][-1]
@@ -416,9 +419,20 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
     if wb is not None:
         wb.summary.update({"val_loss": val, "diverged": st["diverged"]})
         wb.finish()
+    print(f"[mem] peak {row['peak_mem_gb']:.2f} GiB; steady {row['tok_per_s_steady']:,.0f} tok/s", flush=True)
     print(f"[done] {cfg.run_id} val_loss={val:.4f} diverged={st['diverged']} "
           f"{st['train_secs']/60:.1f} min, {tok_s:,.0f} tok/s, MFU(A100) {row['mfu_a100']:.1%}", flush=True)
     return row
+
+
+def _steady_rate(curves: list, tokens_per_step: int) -> float:
+    """Tokens/s over the second half of the logged rows (excludes compilation and warm-up of the first steps)."""
+    rows = [r for r in curves if "wall" in r]
+    if len(rows) < 4:
+        return float("nan")
+    a, b = rows[len(rows) // 2], rows[-1]
+    dt = b["wall"] - a["wall"]
+    return (b["step"] - a["step"]) * tokens_per_step / dt if dt > 0 else float("nan")
 
 
 def load_config(path: str | None, index: int | None, js: str | None) -> RunConfig:
