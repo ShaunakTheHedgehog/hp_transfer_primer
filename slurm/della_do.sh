@@ -11,7 +11,7 @@
 #   jobs  JOBID             accounting for one job: state, elapsed time, exit code             [read-only]
 #   tail  LOGDIR [N] [PAT]  last N (default 30) lines of the newest log in repo/LOGDIR whose name contains PAT
 #                           (e.g. 18514191_0.err)                                               [read-only]
-#   space                   size of hptp_primer and its subfolders, plus checkquota            [read-only]
+#   space                   size of each hptp_primer subfolder, phases in runs/ and results/, checkquota [read-only]
 #   pull                    git pull --ff-only of the repo clone                               [writes repo/]
 #   configs PHASE [FROM]    write the run configs of PHASE (FROM: collected parquet for follow-up phases)
 #   submit  PHASE TAG       submit PHASE's configs as Slurm array jobs, logs in repo/logs_TAG/ [submits jobs]
@@ -43,7 +43,9 @@ case "${ACTION}" in
     [ -n "$f" ] || { echo "no logs in repo/$1"; exit 1; }
     echo "== $f"; tail -n "$n" "$f" ;;
   space)
-    du -sh "${ROOT}" "${ROOT}"/*/
+    du -sh "${ROOT}"/*/         # subfolders first: du counts each directory once, so the total must come last
+    du -sh "${ROOT}"
+    for d in runs results; do echo "== ${d}/ phases:"; ls "${ROOT}/${d}" 2>/dev/null || echo "(none)"; done
     checkquota ;;
   pull)
     git pull --ff-only
