@@ -1,0 +1,17 @@
+name: hptp
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - torch>=2.5
+      - torchvision
+      - numpy
+      - pandas
+      - pyarrow
+      - matplotlib
+      - scipy
+      - wandb
+      - pytest
+      - -e .

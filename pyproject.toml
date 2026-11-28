@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hptp"
+version = "0.0.1"
+description = "Hyperparameter transfer primer: muP, depth-muP, CompleteP, CompletedP replications"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[tool.setuptools.packages.find]
+include = ["hptp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

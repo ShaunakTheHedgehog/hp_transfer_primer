@@ -1,0 +1,18 @@
+{
+ "mode": "init",
+ "params": "mup,completep",
+ "depths": "2,4,8,16",
+ "seeds": 1,
+ "lr": 0.00390625,
+ "sigma": 0.02,
+ "lr_lo": -11,
+ "lr_hi": -3,
+ "lr_step": 1,
+ "sig_lo": -8,
+ "sig_hi": -1,
+ "sig_step": 1,
+ "tokens": null,
+ "workers": 3,
+ "tag": "init",
+ "worker_id": null
+}
