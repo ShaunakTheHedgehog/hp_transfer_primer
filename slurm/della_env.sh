@@ -28,6 +28,7 @@ export PIP_CACHE_DIR=${HPTP_ROOT}/cache/pip
 export TIKTOKEN_CACHE_DIR=${HPTP_ROOT}/cache/tiktoken     # GPT-2 BPE files (fetched once on the login node)
 export HF_HOME=${HPTP_ROOT}/cache/hf
 export TORCHINDUCTOR_CACHE_DIR=${HPTP_ROOT}/cache/inductor
+export TRITON_DEFAULT_FP_FUSION=1                         # pin Triton's FP-fusion default (changes in Triton 3.10)
 export TRITON_CACHE_DIR=${HPTP_ROOT}/cache/triton
 export CUDA_CACHE_PATH=${HPTP_ROOT}/cache/nv
 export MPLCONFIGDIR=${HPTP_ROOT}/cache/matplotlib

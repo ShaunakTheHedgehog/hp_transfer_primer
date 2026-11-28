@@ -48,6 +48,7 @@ def main():
     if df[other].nunique() > 1:
         raise SystemExit(f"results vary {other} as well as {X}; filter them first")
     schemes = [s for s in LABEL if s in set(df.scheme)]
+    title_of = dict(LABEL, mup="µP") if "sp" in schemes else LABEL   # "SP / µP" only means µP at m_N = 1
     Ls = sorted(df[X].unique())
     fig, axes = plt.subplots(len(ROWS), len(schemes), figsize=(3.4 * len(schemes), 2.5 * len(ROWS)),
                              sharex=True, sharey="row", squeeze=False)
@@ -67,7 +68,7 @@ def main():
                 ax.plot(x, y.values, color=c, marker="o", ms=3, lw=1.6, label=f"t = {t}")
             ax.set_yscale("log")
             if i == 0:
-                ax.set_title(LABEL[s], color=INK, fontsize=10)
+                ax.set_title(title_of[s], color=INK, fontsize=10)
             if j == 0:
                 ax.set_ylabel(lab, fontsize=8)
             if i == len(ROWS) - 1:
