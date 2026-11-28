@@ -160,10 +160,10 @@ def test_final_eval_uses_full_validation_split(tmp_path):
             assert RunConfig.from_dict(c).eval_tokens_final >= 20_000_000
 
 
-def test_snapshots_only_for_main_runs(tmp_path):
-    """Main ladder runs snapshot at 10/50/100%; smoke, pilot, requeue and clip runs save none."""
-    for ph in ("F2eta", "F2sigma", "A1", "B1"):
-        assert {RunConfig.from_dict(c).snapshots for c in _make(ph, tmp_path)} == {"0.1,0.5,1.0"}
+def test_no_saved_models(tmp_path):
+    """No phase saves models (resume checkpoints only, deleted when a run finishes)."""
+    for ph in ("F2eta", "F2sigma", "A1", "B1", "smoke", "smoke_f2", "pilot", "requeue", "clip"):
+        assert {RunConfig.from_dict(c).snapshots for c in _make(ph, tmp_path)} == {""}, ph
     for ph in ("smoke", "smoke_f2", "pilot", "requeue", "clip"):
         assert {c["snapshots"] for c in _make(ph, tmp_path)} == {""}
 

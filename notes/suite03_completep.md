@@ -446,7 +446,7 @@ Nothing is skipped. Steps 1 and 3 run on the Mac; everything else runs on Della.
    - every run goes through the same `run_line` entry point the array jobs use, then `collect_results.py`; plots are drawn on the Mac from the copied results;
    - it passes if every stage runs, the curves look sane, the coordinate sweeps show the expected trends, coordinate logs are written, and the per-block rows (E2) come out.
 3. **Dual code audit** against the paper, Table 1 and this note (done 2026-11-27, fixes applied, §7 item 16). Then the first commit and the push to the public GitHub repo.
-4. **Della setup** (manual mode): SSH connection, then one new folder `/scratch/gpfs/JWPILLOW/<NetID>/hptp_primer/` holding the repo clone, a Python venv, data, runs, results and every cache (`slurm/della_env.sh`); copy the TinyStories tokens for the smoke test; download and tokenize FineWeb-Edu. Then the smoke test (step 2) on Della.
+4. **Della setup** (manual mode): SSH connection, then one new folder `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (the lab's member folder is named `shaunak`, not the NetID) holding the repo clone, a Python venv, data, runs, results and every cache (`slurm/della_env.sh`); copy the TinyStories tokens for the smoke test; download part of FineWeb-Edu (~4B tokens) and tokenize it. Then the smoke test (step 2) on Della.
 5. **Della pilot** (plan 5.4): throughput and memory per depth, one forced requeue/resume, grad-clip comparison part 2 (Ladder A settings), and the clipping decision for Fig. 3.
 6. **Fig. 2 ladder (F2):** F2A0 gate → F2-η (seed 0) → F2-seeds → look at the results together → F2-σ.
 7. **Ladder A (Fig. 3):** A0 gate → A1 → A2 → A3.
@@ -592,15 +592,12 @@ Here width and depth grow together ($m_N = m_L$), so all three schemes differ (�
 
 Each doubling of $N$ and $L$ multiplies non-embedding params by 8 and FLOPs by about 64 at 20 TPP, which is why the ladder stops near 100M params.
 
-### 6.5 Checkpoints (decided 2026-11-27; implemented in `hptp/train.py`)
+### 6.5 Checkpoints and storage (decided 2026-11-27)
 
-The paper says nothing about checkpoints. Besides the rolling resume checkpoint (full state, overwritten every 30 min, deleted at the end of a run), every **main ladder run** saves **analysis snapshots**:
-- **When:** after 10% (end of warmup), 50% and 100% of the scheduled steps. No init snapshot: the init is rebuilt exactly from the seed.
-- **What:** weights in **bf16**. bf16 keeps about 3 significant digits, which is plenty for loss re-evaluation, representations and the change between snapshots, since by 10% of training the weights have moved far from init. For analyses that need high precision (e.g. linearization along training), we rerun a few chosen runs in fp32. Adam's $m$ and $v$ are off by default (`snapshot_opt`).
-- **Which runs:** every run of F2-η, F2-seeds, F2-σ, A1-A3 and Ladder B. The smoke test, the pilot, the requeue test and the clip comparison save none; the snapshot code is covered by unit tests.
-- **Storage:** one bf16 snapshot of all F2 runs is about 50 GB, of all A1 + A2 runs about 20 GB. Three snapshots of everything in F2 and Ladder A come to roughly 210 GB.
-- **Where:** Princeton RC says Della users must work in `/scratch/gpfs/<ResearchGroup>/<NetID>` (for us `/scratch/gpfs/JWPILLOW/<NetID>`). That space is a fileset shared by the whole research group, not backed up and not purged; RC does not publish its size (their example `checkquota` output shows a 20 TB group fileset). `checkquota` on Della shows the real limit and current group usage; increases go through RC's quota form. About 210 GB is modest, but since the space is shared we check before submitting.
-- **Uses:** post-hoc coordinate and laziness analysis on trained models, weight-change spectra per block, representation comparisons across depth, re-evaluation on other data, and branching a run without retraining.
+The paper says nothing about checkpoints. Every run keeps a rolling resume checkpoint (full state, overwritten every 30 min, deleted when the run finishes). Beyond that:
+- **No saved models at all** (no final weights, no intermediate snapshots). The questions here (loss vs $\eta$ across depth, coordinate behaviour) are answered by the logged losses and the in-run coordinate statistics (§5.3b). A run is fully determined by its config, seed and git commit, so any model we want later (for the blog or for analysis) is retrained: at most about 1.5 A100-hours for a Fig. 2 run, equal to the original up to normal GPU numerical noise.
+- **Data:** download only part of FineWeb-Edu sample-10BT (about 6 of its parquet files, roughly 4B tokens; the largest run needs 2.5B and every run still sees non-repeating data), and delete the raw download once the tokenized copy is checked (with your yes).
+- **Where:** `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/`, inside the lab's shared 5 TiB group space (480 GiB used on 2026-11-27, per `checkquota`). Expected use: about 20 GB steady, about 50 GB at the peak (tokens ~8 GB, raw download ~15 GB until deleted, environment ~8 GB, resume checkpoints of running jobs ≤ ~20 GB, results a few GB), i.e. about 1% of the group's space at most. Full recipe: `notes/suite03_recipe.md`.
 
 ### 6.6 Budget
 
@@ -610,7 +607,7 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 
 **Open.**
 
-1. **Della scratch space.** Run `checkquota` on Della (in manual mode, with your OK) before the first sweep, to confirm the group fileset has room for about 210 GB of snapshots (§6.5).
+1. **Della scratch space:** checked 2026-11-27 (group 480 GiB of 5 TiB); ours about 20 GB steady, 50 GB peak (§6.5).
 2. **Fig. 3 clipping, final call.** Provisionally clip = 1.0 for every scheme in Ladders A and B (`FIG3_CLIP` in `make_configs.py`). The Della pilot's clip phase (Ladder A settings, $L\in\{16, 64\}$) confirms or overturns it.
 
 **Decided 2026-11-27.**
@@ -621,7 +618,7 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 6. **Fig. 2 seeds:** seed 0 on the full grids; seeds 1-2 at the 3 best $\eta$ per (scheme, $L$), giving error bars on $\eta^*(L)$ and on the loss-vs-depth panel. Whether the σ row also gets extra seeds is decided when we look at it.
 7. **Joint $(\eta, \sigma)$ tuning: not now.** Fig. 2 takes two 1-D slices through the $(\eta,\sigma)$ plane, each through the other's base value, as Tensor Programs V did. That tests the claim as stated: "tune each HP at the small model, keep it at the big one". A full 2-D grid ($8\times 9 = 72$ runs per scheme and depth instead of 17) would find the joint optimum and catch interactions, e.g. a deep model that wants a smaller $\sigma$ *and* a larger $\eta$. It costs about 4× more. If the two slices disagree in an interesting way, a small $3\times 3$ grid around the optimum at two depths is a cheap follow-up.
 8. **Paired seeds:** data order and init depend only on the seed (§6.1; already how the code works).
-9. **Checkpoints:** bf16 snapshots at 10%, 50%, 100% of every main ladder run; none for the smoke test and other short checks (§6.5).
+9. **Checkpoints:** resume checkpoints only (deleted when each run finishes); no saved models (§6.5).
 10. **FLOP count for Eq. 46:** the paper's convention, reconstructed from Table 5 (§6.2). Done in `hptp/flops.py`, with a test against six Table 5 rows.
 11. **Coordinate checks:** each ladder's own settings (constant LR in the 10-step gates), toy-size depth and width sweeps in the smoke test, and logging in every main run (§5.3). Fig. 7's exact $\eta$ is not needed. RMS units whenever the width changes.
 12. **Clipping plan.** Fig. 2: none, as close to the theory as possible. Fig. 3: clipping for every scheme, as is common practice (GPT-3, Llama and nanoGPT clip at 1.0; nanochat does not clip), pending the pilot (item 2). Part 1 of the comparison (smoke test, $N = 64$): clip = 1.0 changed final losses by at most 0.07 nats and moved no optimum, although it fired on 50-90% of steps at small $\eta$. That fits how Adam works: Adam divides by a running estimate of the gradient's size, so scaling every gradient by the same factor changes nothing (for small ε). Clipping only matters through how much the scaling factor varies from step to step, e.g. when it tames a spike. One thing to watch in Fig. 3: the global gradient norm grows with the number of parameters, so clipping can fire more often in deeper models, which is a depth-dependent effect. Every run logs the fraction of clipped steps, so we can see it.

@@ -95,6 +95,7 @@ def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base,
              micro_batch=micro, gpu_class=cls, grad_ckpt=bool(L >= 128), kind="train",
              notes=f"est_a100_h={est:.2f}")
     d.update(over)
+    d.setdefault("snapshots", "")       # no saved models (notes Sec. 6.5); resume checkpoints are separate
     return d
 
 

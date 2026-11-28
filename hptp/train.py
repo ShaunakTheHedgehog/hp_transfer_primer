@@ -76,8 +76,8 @@ class RunConfig:
     kind: str = "train"
     gpu_class: str = ""
     # analysis snapshots: weights at these fractions of the schedule (n_updates = round(frac * steps)).
-    # Main ladder runs keep the default; smoke, pilot and other short checks set "" (no snapshots).
-    snapshots: str = "0.1,0.5,1.0"        # "" disables
+    # Default none, and no Suite 3 phase turns them on (notes Sec. 6.5); kept for possible later model analysis.
+    snapshots: str = ""                   # "" disables, e.g. "1.0" or "0.1,0.5,1.0"
     snapshot_dtype: str = "bf16"          # "bf16" or "fp32"
     snapshot_opt: bool = False            # also save Adam's m, v (fp32) with the final snapshot
     # in-run coordinate logging on a fixed probe batch (hptp.coordlog), after 0, 1, 2, 4, ... updates and

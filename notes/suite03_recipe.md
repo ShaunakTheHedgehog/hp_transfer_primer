@@ -1,0 +1,90 @@
+---
+title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
+---
+
+*Living record. It says exactly how each Suite 3 experiment is run, so we can recall it, describe it in the blog, and rerun it. Update it whenever a setting changes or a phase runs (run log at the end). The reasoning behind each choice is in `notes/suite03_completep.md`; this file only records what we do.*
+
+## 1. Model
+- Decoder-only pre-LN transformer: `h ← h + r·Attn(LN₁(h))`, `h ← h + r·MLP(LN₂(h))`, final LN, unembedding. Code: `hptp/models/prelN_gpt.py`.
+- Untied embedding and unembedding; no position embedding; **ALiBi** (Press et al. slopes, causal).
+- MLP width 4N, **ReLU²**; biases in every hidden Linear; LayerNorm with gain and bias; no unembedding bias.
+- Fixed head dim (64 in the Fig. 2 ladder and Ladder A, 32 in Ladder B); heads = N/d_head; attention logits `q·k / d_head` in every scheme.
+- Vocabulary: GPT-2 BPE (50257 tokens), embedding table padded to 50304 rows; sequence length 2048.
+
+## 2. Parameterizations (paper Table 1; single source of truth `hptp/param_tables.py`)
+- `m_N = N/N_base`, `m_L = L/L_base`. Schemes: `sp`, `mup`, `alpha05` (α = 0.5), `completep` (α = 1). "SP/µP" in the depth ladders = `mup` at m_N = 1.
+- Residual multiplier `m_L^-α` (α schemes), 1 otherwise. Unembedding forward × `1/m_N` (µP, α schemes), in training and evaluation.
+- Init: embedding std σ; hidden weights std `σ/√m_N` (µP, α) or σ (SP); unembedding std σ; biases 0; LN gain 1, bias 0.
+- AdamW LR multipliers: embedding 1; block LN `m_L^(α−1)`; hidden W `m_N^-1 m_L^(α−1)` (µP: `m_N^-1`; SP: 1); hidden bias `m_L^(α−1)`; final LN 1; unembedding 1.
+- AdamW ε: everything inside blocks `ε m_N^-1 m_L^-α`; embedding, unembedding, final LN `ε m_N^-1` (SP: ε everywhere).
+- Weight decay (decoupled, PyTorch AdamW): hidden W `λ m_N` (SP: λ); embedding and unembedding λ; none on LN params or biases.
+- Base values: N_base = 256, L_base = 2 (Ladder B: 64, 2, d_head 32); σ_base = 0.02; η_base = 2^-8; ε_base = 1e-16; β = (0.9, 0.95).
+
+## 3. Optimization
+- AdamW (fused on CUDA). LR schedule: linear warmup over min(10% of steps, 375M tokens), then linear decay to 0 (`hptp/flops.py`).
+- Weight decay: λ_base = 1/(τ_EMA · η · n_steps) with τ_EMA = 0.1407, using each run's own η and step count (Fig. 3 ladders). Fig. 2 ladder: λ = 0.
+- Gradient clipping (global norm): **none** for the Fig. 2 ladder; **1.0 for every scheme** in Ladders A and B (provisional until the pilot's clip comparison). Every run logs the pre-clip grad norm and the fraction of clipped steps.
+- Gradient accumulation over micro-batches; loss divided by the number of micro-batches.
+
+## 4. Precision and kernels
+- fp32 stored weights, gradients and AdamW states; matmuls in bf16 via `torch.autocast` on CUDA; logits upcast to fp32 for the cross-entropy. Residual stream and LayerNorms stay fp32 (nanochat's recipe, except nanochat keeps those in bf16). TF32 allowed for fp32 matmuls. CPU/MPS: fp32 throughout.
+- Attention: PyTorch FlexAttention with ALiBi as a `score_mod`, compiled (inside `torch.compile` of the model during training; a separately compiled copy when called eagerly). CPU tests use SDPA with an explicit ALiBi bias.
+
+## 5. Data
+- **Main runs: FineWeb-Edu `sample/10BT`, files `000_00000.parquet` … `005_00000.parquet`** (6 of 14 files, 12.9 GB, roughly 4.5B tokens; exact count recorded in `meta.json` after tokenizing). Downloaded on a Della login node (compute nodes have no internet) into `$HPTP_RAW/fineweb-edu`:
+  `hf download HuggingFaceFW/fineweb-edu --repo-type dataset --include "sample/10BT/00[0-5]_00000.parquet" --local-dir $HPTP_RAW/fineweb-edu`
+- Tokenization (`scripts/prepare_data.py fineweb`, Slurm job `slurm/prepare_data.slurm`, 32 CPUs): GPT-2 BPE via tiktoken, `encode_ordinary` per document plus an end-of-text token (50256); one uint16 shard per parquet file, into `$HPTP_DATA`.
+- **Validation split:** the first ≥ 20M tokens of whole documents of the last file (`005`), removed from its training shard; fixed for all runs. Final validation loss uses the whole split; periodic evals use its first 1M tokens.
+- Training sequences: non-overlapping windows of 2049 tokens that never cross a shard boundary; visiting order = a PCG64 permutation of all windows seeded by the run seed; each window used at most once per run.
+- Raw parquet files are deleted after the tokenized data is checked (separate approval).
+- **Smoke test only:** TinyStoriesV2-GPT4 validation text, tokenized the same way (`scripts/prepare_data.py tinystories`, 300k validation tokens), sequences of 128-256 tokens.
+
+## 6. Run sizing
+- Tokens per parameter on P_total with the real vocabulary (V = 50257).
+- Eq. 46 batch (sequences of 2048): `B = round_8(max(32, 0.7857 F^0.1527 − 306.8))`, with training FLOPs counted the paper's way, `F = tokens · (6 P_non-emb + 10 V N + 12 T N L)` (reconstructed from Table 5; reproduces all 25 of its batch sizes). Steps = ceil(tokens / (B · 2048)).
+- Cost estimates and MFU use hardware FLOPs `6 P_non-emb + 6 V_pad N + 6 T N L` at an assumed 60 TFLOP/s per A100 (replaced by pilot measurements).
+
+## 7. Experiments
+| Phase | What | Settings |
+|---|---|---|
+| smoke, smoke_f2, smoke_cdepth, smoke_cwidth | pipeline check on one Della GPU (`slurm/smoke.slurm`) | N = 64, TinyStories; mini Fig. 3 ladder ± clip; mini Fig. 2 ladder (η 2^{-10,-8,-6,-4}, σ row 2^{-8,-4}); coordinate sweeps over L = 2..128 and N = 32..512 at η 2^-8 and 2^-5 |
+| pilot, requeue, clip | throughput/memory per depth; forced requeue; clip vs no clip (Ladder A settings, L ∈ {16, 64}, η ∈ {2^-8, 2^-6}) | 200 steps / short |
+| F2A0 | Fig. 2 coordinate gate | N = 256, L = 2..256, 3 schemes × 3 seeds, 10 steps, constant η = 2^-8, σ = 0.02, B = 128, λ = 0, no clip |
+| **F2eta** | **Fig. 2 top row** | N = 256, L ∈ {2,4,8,16,32,64,128}, η = 2^-11..2^-4 (8), σ = 0.02, seed 0; 300M tokens = 1144 steps × 128 × 2048; warmup 114 steps; λ = 0; no clip; L = 2 run once (schemes identical) |
+| F2seeds | error bars | seeds 1, 2 at the 3 best η per (scheme, L) |
+| F2sigma | Fig. 2 bottom row (after reviewing F2eta) | σ = 2^-10..2^-2 (9) at η = 2^-8, seed 0, else as F2eta |
+| A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ, clip 1.0 |
+| **A1, A2, A3** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ, clip 1.0; A1: η = 2^-11..2^-5 at L ≤ 64, seed 0; A2: seeds 1, 2 at the 3 best η; A3: L = 128 at 3-4 η |
+| B0-B3 | Ladder B (fixed N/L = 32) | base (64, 2), d_head 32, SP/µP/CompleteP, rungs (64,2)..(512,16) |
+
+Seeds: a seed fixes the init and the data order; every run in a sweep with the same seed shares both (paired comparisons across η and schemes).
+
+## 8. What every run records
+- `results/<phase>/<run_id>.parquet`: full config, sizes, λ, final validation loss, final train loss, grad-norm stats, clipped fraction, spikes, throughput, MFU, git commit.
+- `runs/<phase>/<run_id>/curves.parquet`: training loss, LR and grad norm every 20 steps; validation loss at 10 points.
+- `runs/<phase>/<run_id>/coords.parquet` and `coord_blocks.parquet`: coordinate statistics on a fixed probe (4 validation sequences × 256 tokens) after 0, 1, 2, 4, … updates and every 5% of training (residual-stream change, logits, per-block branch changes, attention logits, AdamW step size and ε regime per group).
+- **Checkpoints:** one resume checkpoint per running job (full state, rewritten every 30 min, deleted when the run finishes). **No saved models** of any kind: a run is fully determined by its config, seed and git commit, so any model we want later is retrained (≤ 1.5 A100-h for a Fig. 2 run; GPU kernels make the copy equal up to normal numerical noise, not bit for bit).
+
+## 9. Compute environment
+- Local: MacBook (M3, MPS), Python venv `.venv-hptp`, PyTorch 2.15; unit tests only.
+- Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~20 GB steady, ~50 GB peak. Software versions and GPU types: *to be filled in at setup*.
+- Jobs: one GPU per run; MIG slices for small runs, A100-40GB (`gpu40`) for mid-size, full A100s for L = 128; array jobs throttled (`slurm/submit_s3.sh`); logs in `logs_<tag>/`.
+
+## 10. How to reproduce a phase (from `repo/` on Della)
+```
+source slurm/della_env.sh
+python suites/s3_completep/make_configs.py F2eta            # -> slurm/configs/s3/F2eta_{mig,gpu40}.jsonl
+bash slurm/submit_s3.sh F2eta <tag>                          # one array per GPU class
+python scripts/collect_results.py --raw $HPTP_RESULTS --out $HPTP_ROOT/collected F2eta
+python suites/s3_completep/make_configs.py F2seeds --from $HPTP_ROOT/collected/F2eta.parquet
+python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   # --xvar sigma for the σ row
+```
+
+## 11. Decisions log
+- 2026-11-24: paper-faithful architecture; FineWeb-Edu + GPT-2 tokenizer; one GPU per run; public repo; Della in manual mode.
+- 2026-11-27: Fig. 2 before Fig. 3; 8-value η grid; σ row after review; paired seeds; Eq. 46 with the paper's FLOP count; coordinate checks with each ladder's own settings plus in-run logging; full 20M-token validation; precision as in §4; FlexAttention; clipping as in §3; dual code audit with all findings fixed (`.audit/20261127-2002/REPORT.md`); smoke test on Della; Della folder `shaunak/hptp_primer`; partial FineWeb-Edu download; no saved models.
+
+## 12. Run log
+| Date | Phase | Git commit | Slurm job IDs | GPU | Status / notes |
+|---|---|---|---|---|---|
+| | | | | | |

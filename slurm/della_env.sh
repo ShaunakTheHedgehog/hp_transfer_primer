@@ -9,8 +9,8 @@
 #   $HPTP_ROOT/results   one parquet row per finished run
 #   $HPTP_ROOT/smoke     smoke-test configs, runs and results
 #   $HPTP_ROOT/cache     every cache a tool would otherwise write under $HOME
-# $USER is your NetID on Della.
-export HPTP_ROOT=${HPTP_ROOT:-/scratch/gpfs/JWPILLOW/${USER}/hptp_primer}
+# The lab's group scratch is /scratch/gpfs/JWPILLOW; our member folder there is shaunak/ (not the NetID).
+export HPTP_ROOT=${HPTP_ROOT:-/scratch/gpfs/JWPILLOW/shaunak/hptp_primer}
 export HPTP_PY_MODULE=${HPTP_PY_MODULE:-anaconda3/2026.7}   # only provides the python3 the venv was built from
 
 module purge
