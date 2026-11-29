@@ -149,7 +149,7 @@ def plot(df, schemes, out, title, xvar="eta"):
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     fig.savefig(out, dpi=170)
     plt.close(fig)
-    tab = pd.DataFrame({k: v for k, v in opt.items()}, index=["eta*", "lo", "hi"]).T
+    tab = pd.DataFrame({k: v for k, v in opt.items()}, index=[f"{xvar}*", "lo", "hi"]).T
     print(f"wrote {out}\n{tab.round(2).to_string()}")
 
 
