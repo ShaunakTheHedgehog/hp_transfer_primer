@@ -111,7 +111,7 @@ def plot(df, schemes, out, title, xvar="eta"):
         ax.set_xlabel(f"log2 {sym}")
         ax.set_ylim(ylo, yhi)
     axes[0].set_ylabel("validation loss (nats / token)")
-    axes[0].legend(fontsize=7, loc="upper center", ncol=2, handlelength=1.4)
+    axes[min(1, nP - 1)].legend(fontsize=7, loc="upper center", ncol=2, handlelength=1.4)   # middle panel: emptiest top
 
     # panel 4: loss at eta*(L_base) vs depth  (+ dashed: loss at each depth's own best eta)
     ax = axes[nP]
