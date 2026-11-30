@@ -77,8 +77,10 @@ def main():
         axes[0, 0].legend(fontsize=6, ncol=3)
     r = df.iloc[0]
     fixed = f"N = {r.N}" if X == "L" else f"L = {r.L}"
+    bs = sorted(df.batch.unique())                       # Ladder A gates use each depth's own Eq. 46 batch
+    btxt = f"B = {bs[0]}" if len(bs) == 1 else f"B = Eq. 46 per depth ({bs[0]}..{bs[-1]})"
     fig.suptitle(f"Coordinate check (cf. CompleteP Fig. 7): {fixed}, σ = {r.sigma}, η = 2^{np.log2(r.eta):.0f}, "
-                 f"B = {r.batch}, {df.seed.nunique()} seeds (band = min/max)", color=INK, fontsize=10, x=0.01,
+                 f"{btxt}, {df.seed.nunique()} seeds (band = min/max)", color=INK, fontsize=10, x=0.01,
                  ha="left")
     fig.tight_layout()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
