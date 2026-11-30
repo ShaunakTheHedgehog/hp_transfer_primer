@@ -64,7 +64,8 @@ class RunConfig:
     grad_clip: float | None = None
     stop_after_frac: float = 1.0          # pilots: stop early but keep the full-length schedule
     max_steps: int | None = None
-    eval_points: int = 10                 # periodic evals over the run
+    eval_points: int = 10                 # marks at each 1/eval_points of training: eval_points - 1 periodic evals
+                                          # (1M tokens); the last mark is the final eval on eval_tokens_final
     eval_tokens_periodic: int = 1_000_000
     eval_tokens_final: int = 20_000_000   # the whole fixed validation split (capped at the file length)
     log_every: int = 20
@@ -86,6 +87,10 @@ class RunConfig:
     coord_probe_seqs: int = 4
     coord_probe_len: int = 256
     coord_every_frac: float = 0.05
+    # gradient noise scale (McCandlish et al. 2018, App. A.1, two-batch estimator): record |g_b|^2 of the first
+    # micro-batch (b = micro sequences) and |g_B|^2 of the full batch every step; needs accum >= 2. Read-only:
+    # training is unchanged.
+    noise_log: bool = True
     wandb: bool = False
     data_dir: str = ""
     runs_dir: str = ""
@@ -203,7 +208,7 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
     # ---- state (fresh or resumed)
     ckpt_path = os.path.join(run_dir, "ckpt.pt")
     st = dict(step=0, curves=[], coords=[], coord_blocks=[], gn_sum=0.0, gn_max=0.0, n_over_1=0, n_clipped=0,
-              n_spikes=0, loss_ema=None, diverged=False, train_secs=0.0)
+              n_spikes=0, loss_ema=None, diverged=False, train_secs=0.0, noise_win=[0.0, 0.0, 0.0])
     if os.path.exists(ckpt_path):
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
@@ -294,6 +299,9 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
     n_over1 = torch.zeros((), device=device)
     n_clip = torch.zeros((), device=device)
     max_norm = cfg.grad_clip if cfg.grad_clip else float("inf")
+    noise_on = bool(cfg.noise_log) and accum >= 2
+    # current logging window: [sum of |g_b|^2, sum of |g_B|^2, number of steps]; carried across a requeue
+    noise_win = torch.tensor(st.get("noise_win", [0.0, 0.0, 0.0]), device=device, dtype=acc_dtype)
     requeue = False
     t = st["step"] - 1               # so steps_done = t + 1 is right even if no step runs
     step_at_t0 = st["step"]
@@ -303,12 +311,19 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
         for g in opt.param_groups:
             g["lr"] = cfg.eta * f * g["lr_mult"]
         loss_acc = torch.zeros((), device=device)
-        for x, y in mbs:
+        s_b = None
+        for i_mb, (x, y) in enumerate(mbs):
             with autocast():
                 _, loss = fwd(x, y)
             (loss / accum).backward()
             loss_acc += loss.detach().float()
+            if noise_on and i_mb == 0:
+                # the accumulated gradient now holds g_b / accum, with g_b the mean-loss gradient of b = micro seqs
+                s_b = _sq_norm([p.grad for p in params if p.grad is not None]) * accum ** 2
         gnorm = torch.nn.utils.clip_grad_norm_(params, max_norm)   # pre-clip total norm
+        if s_b is not None:
+            noise_win += torch.stack([s_b.to(acc_dtype), gnorm.detach().to(acc_dtype) ** 2,
+                                      torch.ones((), device=device, dtype=acc_dtype)])
         opt.step()
         opt.zero_grad(set_to_none=True)
         if t == step_at_t0:
@@ -334,6 +349,11 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
             gv = gnf.item()
             row = dict(step=t, tokens=(t + 1) * B * T, lr=cfg.eta * f, train_loss=lv, grad_norm=gv,
                        wall=st["train_secs"] + time.time() - t0)   # differences give throughput without compile
+            if noise_on:
+                nw = noise_win.tolist()
+                if nw[2] > 0:       # window means of |g_b|^2 and |g_B|^2 since the previous logged row
+                    row.update(noise_sb=nw[0] / nw[2], noise_sB=nw[1] / nw[2], noise_n=int(nw[2]))
+                noise_win.zero_()
             # diverged = the loss became non-finite (user decision 2026-11-28); a run whose loss is finite but
             # large (e.g. ~18.8 at init for sigma = 2^-2) keeps training and reports its final validation loss
             if not math.isfinite(lv):
@@ -361,6 +381,7 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
             st["n_clipped"] += int(n_clip.item())
             st["train_secs"] += time.time() - t0
             st["step"] = t + 1
+            st["noise_win"] = noise_win.tolist()
             gn_sum.zero_(); gn_max.zero_(); n_over1.zero_(); n_clip.zero_()
             t0, step_at_t0 = time.time(), t + 1
             save_ckpt()
@@ -406,6 +427,7 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
            "peak_mem_gb": (torch.cuda.max_memory_allocated() / 2**30) if cuda else float("nan"),
            "tok_per_s_steady": _steady_rate(st["curves"], B * T),
            "n_snapshots": len([n for n in snap_at if n <= steps_done]), "n_coord_points": len(st["coords"])}
+    row.update(noise_summary(st["curves"], stop_step, B, micro if noise_on else None, bool(st["diverged"])))
     if st["coords"]:
         last_c = st["coords"][-1]
         row.update({f"coord_{k}": v for k, v in last_c.items() if k not in ("n_updates", "tokens")})
@@ -425,6 +447,51 @@ def train(cfg: RunConfig, *, force: bool = False, device=None, dtype_override=No
     print(f"[done] {cfg.run_id} val_loss={val:.4f} diverged={st['diverged']} "
           f"{st['train_secs']/60:.1f} min, {tok_s:,.0f} tok/s, MFU(A100) {row['mfu_a100']:.1%}", flush=True)
     return row
+
+
+def _sq_norm(tensors) -> torch.Tensor:
+    """Sum of squares of all entries (fp32), one fused kernel where available."""
+    if hasattr(torch, "_foreach_norm"):
+        return torch.stack(torch._foreach_norm(tensors)).float().pow(2).sum()
+    return sum(t.float().pow(2).sum() for t in tensors)
+
+
+def noise_estimates(s_b: float, s_B: float, b: int, B: int):
+    """McCandlish et al. 2018, App. A.1. With E|g_b|^2 = |G|^2 + tr(Sigma)/b (b = sequences in the batch):
+        |G|^2     = (B s_B - b s_b) / (B - b)
+        tr(Sigma) = (s_b - s_B) / (1/b - 1/B)
+        B_simple  = tr(Sigma) / |G|^2          (in sequences; NaN unless both estimates are positive and finite)"""
+    G2 = (B * s_B - b * s_b) / (B - b)
+    tr = (s_b - s_B) / (1.0 / b - 1.0 / B)
+    ok = math.isfinite(G2) and math.isfinite(tr) and G2 > 0 and tr > 0
+    return G2, tr, (tr / G2 if ok else float("nan"))
+
+
+def noise_summary(curves: list, n_steps: int, B: int, b: int | None, diverged: bool = False) -> dict:
+    """Noise-scale columns for the result row. Window means are combined step-weighted before the ratio is taken
+    (ratio of means, as McCandlish recommends). `_late` = second half of training; `_f10` .. `_f100` = each tenth."""
+    keys = ["noise_G2_late", "noise_trS_late", "noise_Bsimple_late"] + \
+           [f"noise_Bsimple_f{10 * k}" for k in range(1, 11)]
+    out = {k: float("nan") for k in keys}
+    out["noise_b"] = b if b else float("nan")
+    rows = [r for r in curves if r.get("noise_n")]
+    if not b or not rows or diverged:          # a diverged run's last window is not finite: report NaN
+        return out
+
+    def est(sel):
+        n = sum(r["noise_n"] for r in sel)
+        if n == 0:
+            return (float("nan"),) * 3
+        sb = sum(r["noise_sb"] * r["noise_n"] for r in sel) / n
+        sB = sum(r["noise_sB"] * r["noise_n"] for r in sel) / n
+        return noise_estimates(sb, sB, b, B)
+
+    out["noise_G2_late"], out["noise_trS_late"], out["noise_Bsimple_late"] = \
+        est([r for r in rows if r["step"] >= n_steps / 2])
+    for k in range(1, 11):
+        sel = [r for r in rows if (k - 1) * n_steps / 10 <= r["step"] < k * n_steps / 10]
+        out[f"noise_Bsimple_f{10 * k}"] = est(sel)[2]
+    return out
 
 
 def _steady_rate(curves: list, tokens_per_step: int) -> float:

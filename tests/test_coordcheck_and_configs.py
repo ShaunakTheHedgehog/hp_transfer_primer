@@ -60,14 +60,16 @@ def mc_hw():
     return mc.F2_HW
 
 
-def _make(phase, tmp_path, from_results=None):
+def _make(phase, tmp_path, from_results=None, **kw):
     import make_configs as mc
-    args = types.SimpleNamespace(from_results=from_results)
+    if phase in ("A1", "AT1") and from_results is None and not kw:
+        kw = dict(tau=0.1, eta_center=2.0 ** -8)          # default for tests that only need a valid A1
+    args = types.SimpleNamespace(from_results=from_results, tau=kw.get("tau"), eta_center=kw.get("eta_center"))
     return mc.phase_configs(phase, args)
 
 
 def test_phase_counts_and_validity(tmp_path):
-    exp = {"A0": 72, "F2A0": 72, "A1": 112, "B1": 112, "F2eta": 8 + 3 * 6 * 8, "F2sigma": 9 + 3 * 6 * 9,
+    exp = {"A0": 72, "F2A0": 72, "A1": 128, "AT0": 72, "AT1": 30, "B1": 112, "F2eta": 8 + 3 * 6 * 8, "F2sigma": 9 + 3 * 6 * 9,
            "smoke": 54, "smoke_coord": 42, "smoke_f2": 6 + 3 * 3 * 6, "smoke_cdepth": 7 * 3 * 2 * 2,
            "smoke_cwidth": 5 * 3 * 2 * 2, "clip": 16, "pilot": 4, "mbprobe": 11, "mbprobe2": 3, "requeue": 1, "requeue2": 1}
     for ph, n in exp.items():
@@ -80,11 +82,89 @@ def test_phase_counts_and_validity(tmp_path):
             else:
                 RunConfig.from_dict(c)
     a1 = _make("A1", tmp_path)
-    assert {c["gpu_class"] for c in a1 if c["L"] <= 8} == {"mig"}
-    assert {c["gpu_class"] for c in a1 if c["L"] in (16, 32, 64)} == {"gpu40"}
-    assert sorted({round(math.log2(c["eta"])) for c in a1}) == list(range(-11, -4))
+    assert {c["gpu_class"] for c in a1 if c["L"] <= 16} == {"mig"}
+    assert {c["gpu_class"] for c in a1 if c["L"] in (32, 64)} == {"full"}
+    assert sorted({round(math.log2(c["eta"])) for c in a1}) == list(range(-11, -3))     # fixed 2^-11 .. 2^-4
     assert all(c["scheme"] == "mup" and "shared_base" in c["notes"] for c in a1 if c["L"] == 2)
     assert all(c["grad_clip"] == 1.0 for c in a1)                          # Fig. 3: clip for every scheme
+
+
+def test_ladder_a_recipe(tmp_path):
+    """Recipe Sec. 7a: hardware table, micro-batch divides Eq. 46's B, time limits, tau explicit everywhere,
+    AT0 / AT1 grids, A0 at tau = 0.1 with the full run's step count."""
+    import make_configs as mc
+    from hptp.flops import run_size
+    from hptp.param_tables import lambda_from_tau
+    at0 = _make("AT0", tmp_path)
+    taus = sorted({c["tau_ema"] for c in at0 if c["tau_ema"]})
+    assert np.allclose(taus, [0.01 * 10 ** (k / 4) for k in range(8)], rtol=1e-5)
+    assert sum(c["tau_ema"] is None for c in at0) == 8                     # no-decay control column
+    assert sorted({round(math.log2(c["eta"])) for c in at0}) == list(range(-11, -3))
+    assert all(c["L"] == 2 and "shared_base" in c["notes"] for c in at0)
+    exp_tl = {L: min(24.0, 3 * run_size(256, L)["tokens"] / mc.A_HW[L][3] / 3600 + 1) for L in mc.A_HW}
+    for c in at0 + _make("A1", tmp_path) + _make("AT1", tmp_path):
+        r = RunConfig.from_dict(c)
+        assert "tau_ema" in c and r.grad_clip == 1.0 and r.seed == 0 and r.tokens is None
+        cls, micro, ckpt, _ = mc.A_HW[r.L]
+        assert (c["gpu_class"], r.micro_batch, r.grad_ckpt) == (cls, micro, ckpt)
+        assert run_size(256, r.L)["batch_size"] % r.micro_batch == 0
+        tl = float(c["notes"].split("tlim_h=")[1].split(";")[0])
+        assert abs(tl - exp_tl[r.L]) < 0.01
+    assert {c["L"]: c["gpu_class"] for c in _make("A1", tmp_path)}[32] == "full"
+    at1 = _make("AT1", tmp_path)
+    assert {c["L"] for c in at1} == {16, 32} and {c["eta"] for c in at1} == {2.0 ** -8}
+    assert np.allclose(sorted({c["tau_ema"] for c in at1}), [0.1 * 10 ** (k / 4) for k in range(-2, 3)], rtol=1e-5)
+    for c in _make("A0", tmp_path):
+        s = run_size(256, c["L"])
+        assert c["lam"] == pytest.approx(lambda_from_tau(0.1, 2.0 ** -8, s["steps"]))
+    with pytest.raises(ValueError):                                       # tau must never be left implicit
+        mc.train_cfg("A1", "mup", 256, 4, 2.0 ** -8, 0, **mc.A_KW)
+    assert {c["tau_ema"] for c in _make("A1", tmp_path, tau=0.2)} == {0.2}   # A1 needs only tau
+    with pytest.raises(SystemExit):
+        _make("AT1", tmp_path, tau=0.1)                                    # AT1 needs --eta-center too
+
+
+def _fake_at0(tmp_path, best_tau, best_e, nowd_gap=0.08, name="AT0.parquet"):
+    import make_configs as mc
+    rows = []
+    for tau in mc.TAU_GRID + (None,):
+        for e in range(-11, -3):
+            v = 3.5 + 0.03 * (e - best_e) ** 2 + (0.2 * math.log10(tau / best_tau) ** 2 if tau else nowd_gap)
+            rows.append(dict(phase="AT0", scheme="mup", N=256, L=2, eta=2.0 ** e, tau_ema=tau, seed=0, val_loss=v,
+                             diverged=False, kind="train", notes="est_a100_h=1;shared_base"))
+    p = tmp_path / name
+    pd.DataFrame(rows).to_parquet(p)
+    return p
+
+
+def test_tau_selection_rules(tmp_path):
+    import make_configs as mc
+    p = _fake_at0(tmp_path, 0.316228, -7)
+    tau, eta = mc.select_tau_eta(str(p), verbose=False)
+    assert tau == pytest.approx(0.316228) and eta == 2.0 ** -7               # clear winner, not pulled to 0.1
+    a1 = _make("A1", tmp_path, str(p))
+    assert {c["tau_ema"] for c in a1} == {0.316228}
+    assert sorted({round(math.log2(c["eta"])) for c in a1}) == list(range(-11, -3))     # grid fixed, tau from AT0
+    # a tie within 0.01 nats goes to the tau closest to 0.1
+    flat = pd.read_parquet(p).assign(val_loss=lambda d: np.where(d.tau_ema.isna(), 9.0, 3.5 +
+                                     0.03 * (np.log2(d.eta) + 7) ** 2 + 0.001 * np.log10(d.tau_ema.fillna(1))))
+    (tmp_path / "flat").mkdir()
+    flat.to_parquet(tmp_path / "flat" / "AT0.parquet")
+    assert mc.select_tau_eta(str(tmp_path / "flat" / "AT0.parquet"), verbose=False)[0] == pytest.approx(0.1)
+    # no weight decay winning clearly stops the plan
+    q = _fake_at0(tmp_path, 0.1, -8, nowd_gap=-0.05, name="AT0_nowd.parquet")
+    with pytest.raises(SystemExit):
+        mc.select_tau_eta(str(q), verbose=False)
+
+
+def test_at0x_completes_the_neighbourhood(tmp_path):
+    import make_configs as mc
+    p = _fake_at0(tmp_path, 0.01, -4)                                        # corner of both grids
+    ext = _make("AT0x", tmp_path, str(p))
+    pts = {(round(c["tau_ema"], 4), round(math.log2(c["eta"]))) for c in ext}
+    assert pts == {(0.0056, -5), (0.0056, -4), (0.0056, -3), (0.01, -3), (0.0178, -3)}
+    assert all("shared_base" in c["notes"] and c["L"] == 2 for c in ext)
+    assert _make("AT0x", tmp_path, str(_fake_at0(tmp_path, 0.1, -8, name="AT0b.parquet"))) == []   # interior
 
 
 def test_fig2_configs(tmp_path):
@@ -118,6 +198,7 @@ def test_fig2_configs(tmp_path):
                and c["ladder"] == "F2" for c in a0.values())
     for c in _make("A0", tmp_path):
         assert c["batch"] == run_size(256, c["L"])["batch_size"] and c["lam"] > 0 and c["grad_clip"] == 1.0
+        assert c["gpu_class"] == "gpu40" and c["steps"] == 10
 
 
 def _fake_sweep(phase, sizes, schemes, opt_of):
@@ -128,7 +209,8 @@ def _fake_sweep(phase, sizes, schemes, opt_of):
             for e in range(-11, -4):
                 v = 3.0 + 0.05 * (e - opt_of(s, L)) ** 2 - 0.1 * math.log2(L)
                 rows.append(dict(phase=phase, scheme=s, N=N, L=L, eta=2.0 ** e, seed=0, val_loss=v, diverged=False,
-                                 kind="train", notes="est_a100_h=1" + (";shared_base" if base else "")))
+                                 kind="train", tau_ema=0.1 if phase.startswith("A") else np.nan,
+                                 notes="est_a100_h=1" + (";shared_base" if base else "")))
     return pd.DataFrame(rows)
 
 
@@ -149,6 +231,24 @@ def test_followups(tmp_path):
     assert min(by["mup"]) <= -10                       # bracket follows the extrapolated drift
     a1x = _make("A1x", tmp_path, str(p))
     assert all(round(math.log2(c["eta"])) == -12 for c in a1x)   # µP at L=64 hits the low edge -> add 2^-12
+    for c in a2 + a3 + a1x:                                     # follow-ups inherit the sweep's tau explicitly
+        assert c["tau_ema"] == 0.1 and "_tau0.1" in c["run_id"]
+    a3cfg = {c["scheme"]: c for c in a3}["completep"]
+    assert (a3cfg["gpu_class"], a3cfg["micro_batch"], a3cfg["grad_ckpt"]) == ("full", 8, False)
+    # A3x: the missing neighbour(s) of each scheme's best A3 point
+    rows = []
+    for c in a3:
+        e = round(math.log2(c["eta"]))
+        best = {"completep": -8, "mup": min(by["mup"])}.get(c["scheme"], sorted(by[c["scheme"]])[1])
+        rows.append(dict(c, val_loss=3.0 + 0.05 * (e - best) ** 2, diverged=False))
+    q = tmp_path / "A3.parquet"
+    pd.DataFrame(rows).to_parquet(q)
+    a3x = {(c["scheme"], round(math.log2(c["eta"]))) for c in _make("A3x", tmp_path, str(q))}
+    assert ("mup", min(by["mup"]) - 1) in a3x and not any(s == "completep" for s, _ in a3x)
+    mixed = df.assign(tau_ema=np.where(df.L == 4, 0.2, 0.1))
+    mixed.to_parquet(tmp_path / "mixed.parquet")
+    with pytest.raises(SystemExit):                             # a sweep with mixed tau cannot seed follow-ups
+        _make("A3", tmp_path, str(tmp_path / "mixed.parquet"))
 
 
 def test_fig2_followups(tmp_path):

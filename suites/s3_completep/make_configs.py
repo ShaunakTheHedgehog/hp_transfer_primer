@@ -20,9 +20,18 @@ Phases (order of work: notes/suite03_completep.md Sec. 6.0)
   F2eta                     Fig. 2 top row: 8 eta x L in {2..128} x 3 schemes, seed 0, 300M tokens, no clipping
   F2sigma                   Fig. 2 bottom row: 9 sigma at eta = 2^-8, seed 0
   F2seeds, F2x              follow-ups chosen from F2eta (seeds 1-2 at the 3 best eta; grid-edge extension)
-  A0                        Ladder A coordinate gate with Fig. 3 settings (Eq. 46 batch, lambda from tau)
-  A1                        Fig. 3 eta sweep, 7 eta x L in {2..64} x 3 schemes, seed 0
-  A2, A3, A1x               follow-ups chosen from A1 results (suites/s3_completep/select_followups.py)
+  Ladder A = Fig. 3 (agreed plan: notes/suite03_recipe.md Sec. 7a). Every run: 20 TPP, Eq. 46 batch, 10% warmup,
+  clip 1.0, seed 0, lambda = 1 / (tau * eta * steps) with tau written explicitly into every config.
+  AT0                       tau tuning at the base model L = 2: 8 tau (quarter decades 0.01 .. 0.562) plus
+                            no weight decay, x eta 2^-11 .. 2^-4 (72 runs)
+  AT0x                      if AT0's best point lacks a neighbour on the (tau, eta) lattice, add it
+  A0                        Ladder A coordinate gate: Eq. 46 batch, clip 1.0, tau = 0.1 at eta = 2^-8, 10 steps
+  A1      --from AT0        Fig. 3 eta sweep: eta 2^-11 .. 2^-4 (8 values) x L in {2..64} x 3 schemes, at tau*
+  AT1     --from AT0        tau transfer: 5 tau centred on tau* x 3 schemes x L in {16, 32}, at eta*_base
+  A1x     --from A1         grid-edge extension (one octave beyond)
+  A3      --from A1         L = 128: eta*_base plus {r-1, r, r+1} around the eta* extrapolated from L = 8..64
+  A3x     --from A3         missing neighbour of A3's best point
+  A2                        seeds 1-2 (deferred)
   B1 (+ B2, B3, B1x)        fixed N/L = 32 ladder
 """
 from __future__ import annotations
@@ -54,8 +63,27 @@ F2_SIGMA_GRID = tuple(2.0 ** e for e in range(-10, -1))  # 2^-10 .. 2^-2 (read o
 F2_SIGMA_ETA = 2.0 ** -8                                 # Table 4: eta = 2E-08 for the sigma row
 
 # Gradient clipping (notes Sec. 7): none for the Fig. 2 ladder (closest to the theory). Ladder A / B (Fig. 3)
-# use FIG3_CLIP for every scheme; provisional until the smoke test and the Della pilot compare clip vs none.
+# use FIG3_CLIP for every scheme (decided 2026-11-29: the authors' value, no separate test).
 FIG3_CLIP = 1.0
+
+# Ladder A tau_EMA (notes/suite03_recipe.md Sec. 7a, agreed 2026-11-29)
+TAU_GRID = tuple(float(f"{0.01 * 10 ** (k / 4):.6g}") for k in range(8))   # 0.01, 0.0178, ..., 0.562 (quarter decades)
+A_ETA_GRID = tuple(2.0 ** e for e in range(-11, -3))                 # 2^-11 .. 2^-4: AT0 and A1 (user, 2026-11-29)
+AT0_ETA_GRID = A_ETA_GRID
+A0_TAU = 0.1                                                         # A0 only (10 steps: decay is ~0.1%/step)
+TAU_TIE_NATS = 0.01            # tau values within this of the best count as tied; the tie goes to TAU_TIE_TARGET
+TAU_TIE_TARGET = 0.1
+NOWD_MARGIN = 0.01             # no weight decay beating every tau by more than this stops the plan (talk first)
+AT1_DEPTHS = (16, 32)
+A_TAU_PHASES = ("AT0", "AT0x", "A1", "AT1", "A1x", "A2", "A3", "A3x")
+
+# Ladder A hardware (notes/suite03_recipe.md Sec. 7a): L -> (GPU class, micro-batch, grad checkpointing, tokens/s).
+# Speeds from F2eta's measured steady rates (MIG 1g.10gb: L = 2..16; whole A100 40GB: L = 32 at micro 16 in
+# mbprobe2, L = 64, 128). L = 32 goes to a whole A100 (8.6 h on a MIG slice). Micro-batches divide Eq. 46's B:
+# B = 32, 32, 32, 48, 88, 152, 232. Time limit = 3 x expected + 1 h, capped at 24 h (requeue covers overruns).
+A_HW = {2: ("mig", 4, False, 145e3), 4: ("mig", 4, False, 113e3), 8: ("mig", 4, False, 83e3),
+        16: ("mig", 4, False, 55e3), 32: ("full", 11, False, 224e3), 64: ("full", 8, False, 110e3),
+        128: ("full", 8, False, 57e3)}
 
 
 def run_id(phase, scheme, N, L, eta, seed, clip=None, extra="", sigma=None):
@@ -102,6 +130,11 @@ def f2_hardware(L, tokens):
     return cls, micro, ckpt, 3.0 * tokens / tps / 3600 + 1.0
 
 
+def a_hardware(L, tokens):
+    cls, micro, ckpt, tps = A_HW[L]
+    return cls, micro, ckpt, min(24.0, 3.0 * tokens / tps / 3600 + 1.0)
+
+
 def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base, clip=None, **over):
     est = a100_hours(N, L, tokens=over.get("tokens"), T=over.get("seq_len", 2048),
                      batch_size=over.get("batch_size"))
@@ -109,17 +142,29 @@ def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base,
     if ladder == "F2" and "gpu_class" not in over and L in F2_HW:
         cls, micro, ckpt, tlim = f2_hardware(L, over["tokens"])
         notes += f";tlim_h={tlim:.2f}"
+    elif ladder == "A" and "gpu_class" not in over and L in A_HW and N == A_N and "tokens" not in over:
+        cls, micro, ckpt, tlim = a_hardware(L, run_size(N, L)["tokens"])
+        notes += f";tlim_h={tlim:.2f}"
     else:
         cls = over.pop("gpu_class", None) or gpu_class(est, L)
         micro = MICRO.get(cls, 4) if not (cls == "gpu40" and L >= 64) else 4
         ckpt = bool(L >= 128)
-    d = dict(run_id=run_id(phase, scheme, N, L, eta, seed, clip, sigma=over.get("sigma")), phase=phase,
+    if ladder == "A" and phase in A_TAU_PHASES and "tau_ema" not in over:
+        raise ValueError(f"{phase}: Ladder A configs must carry tau_ema explicitly (RunConfig's default is 0.1407)")
+    rid = run_id(phase, scheme, N, L, eta, seed, clip, sigma=over.get("sigma"))
+    if ladder == "A" and "tau_ema" in over:
+        rid += tau_tag(over["tau_ema"])
+    d = dict(run_id=rid, phase=phase,
              ladder=ladder, scheme=scheme,
              N=N, L=L, d_head=d_head, n_base=n_base, l_base=l_base, eta=eta, seed=seed, grad_clip=clip,
              micro_batch=micro, gpu_class=cls, grad_ckpt=ckpt, kind="train", notes=notes)
     d.update(over)
     d.setdefault("snapshots", "")       # no saved models (notes Sec. 6.5); resume checkpoints are separate
     return d
+
+
+def tau_tag(tau):
+    return "_nowd" if not tau else f"_tau{tau:.4g}"
 
 
 def coord_cfg(phase, scheme, N, L, seed, *, ladder, d_head, n_base, l_base, eta=2.0 ** -8, **over):
@@ -137,8 +182,98 @@ def ladder_coord_settings(N, L, ladder):
     if ladder == "F2":
         return dict(batch=F2_BATCH, lam=0.0, grad_clip=None)
     from hptp.param_tables import lambda_from_tau
-    s = run_size(N, L)
-    return dict(batch=s["batch_size"], lam=lambda_from_tau(0.1407, 2.0 ** -8, s["steps"]), grad_clip=FIG3_CLIP)
+    s = run_size(N, L)      # lambda from the FULL run's step count, so the per-step decay matches the real runs
+    return dict(batch=s["batch_size"], lam=lambda_from_tau(A0_TAU, 2.0 ** -8, s["steps"]), grad_clip=FIG3_CLIP)
+
+
+# ---------------------------------------------------------------- Ladder A: choosing tau* and eta*_base from AT0
+def _read_with_ext(path, ext_phase):
+    """Collected parquet plus its edge extension (same folder, e.g. AT0.parquet + AT0x.parquet) if present."""
+    import pandas as pd
+    df = pd.read_parquet(path)
+    ext = os.path.join(os.path.dirname(os.path.abspath(path)), f"{ext_phase}.parquet")
+    if os.path.exists(ext) and os.path.abspath(ext) != os.path.abspath(path):
+        df = pd.concat([df, pd.read_parquet(ext)], ignore_index=True)
+    return df[df.kind.fillna("train") == "train"] if "kind" in df else df
+
+
+def snap_tau(t: float) -> float:
+    """6 significant digits, snapped to the quarter-decade lattice 0.01 x 10^(k/4) (any integer k, so also beyond
+    TAU_GRID) when within 1e-4 relative: tau * 10^(1/4) re-rounded would give e.g. 0.0999999 for 0.1 (audit
+    2026-11-29, finding 3)."""
+    t = float(t)
+    k = round(4 * math.log10(t / 0.01))
+    g = float(f"{0.01 * 10 ** (k / 4):.6g}")
+    return g if abs(t - g) <= 1e-4 * g else float(f"{t:.6g}")
+
+
+def _tau_key(t):
+    return 0.0 if (t is None or not t == t or t <= 0) else snap_tau(t)     # NaN / None / 0 -> no decay
+
+
+def _loss_table(df):
+    """{(tau, log2 eta): val loss} (diverged = +inf; duplicates averaged)."""
+    import numpy as np
+    v = np.where(df.diverged, np.inf, df.val_loss)
+    g = df.assign(v=v, tk=[_tau_key(t) for t in df.tau_ema], le=np.round(np.log2(df.eta), 3)) \
+          .groupby(["tk", "le"]).v.mean()
+    return {k: float(x) for k, x in g.items()}
+
+
+def select_tau_eta(path, verbose=True):
+    """`path`: collected AT0 parquet (AT0x in the same folder is added), or a DataFrame of AT0 (+ AT0x) rows."""
+    import pandas as pd
+    if isinstance(path, pd.DataFrame):
+        return _select(path, "AT0 rows", verbose)
+    return _select(_read_with_ext(path, "AT0x"), path, verbose)
+
+
+def _select(df, path, verbose):
+    """AT0 rule (recipe Sec. 7a): tau* = the tau whose best loss over eta is lowest; tau values within
+    TAU_TIE_NATS of that count as tied and the tie goes to the one closest (in log) to TAU_TIE_TARGET.
+    eta*_base = the best eta at tau*. Stops (SystemExit) if no weight decay beats every tau by > NOWD_MARGIN."""
+    import math as m
+    tab = _loss_table(df)
+    best = {}
+    for (tk, le), v in tab.items():
+        if tk not in best or v < best[tk][0]:
+            best[tk] = (v, le)
+    taus = {tk: b for tk, b in best.items() if tk > 0}
+    if not taus:
+        raise SystemExit(f"{path}: no weight-decay runs")
+    vmin = min(b[0] for b in taus.values())
+    if not m.isfinite(vmin):
+        raise SystemExit(f"{path}: every run diverged")
+    if 0.0 in best and best[0.0][0] < vmin - NOWD_MARGIN:
+        raise SystemExit(f"no weight decay ({best[0.0][0]:.4f}) beats every tau ({vmin:.4f}) by more than "
+                         f"{NOWD_MARGIN}: stop and discuss before A1")
+    tied = [tk for tk, b in taus.items() if b[0] <= vmin + TAU_TIE_NATS]
+    tau = min(tied, key=lambda tk: (abs(m.log10(tk / TAU_TIE_TARGET)), taus[tk][0]))
+    eta = 2.0 ** taus[tau][1]
+    if verbose:
+        print(f"[AT0] tau* = {tau:g} (tied within {TAU_TIE_NATS}: {sorted(tied)}), eta*_base = 2^{taus[tau][1]:g}, "
+              f"loss {taus[tau][0]:.4f}; best overall {vmin:.4f}; no-WD best "
+              f"{best.get(0.0, (float('nan'),))[0]:.4f}")
+    return tau, eta
+
+
+def at0x_configs(path):
+    """Complete the 3 x 3 neighbourhood (tau one grid step, eta one octave) of AT0's best (tau, eta) point."""
+    import math as m
+    tab = _loss_table(_read_with_ext(path, "AT0x"))
+    (tk, le), _ = min(((k, v) for k, v in tab.items() if k[0] > 0), key=lambda kv: kv[1])
+    q = 10 ** 0.25
+    out = []
+    for dt in (-1, 0, 1):
+        t = snap_tau(tk * q ** dt)
+        for de in (-1, 0, 1):
+            e = le + de
+            if any(abs(t2 - t) / t < 1e-3 and abs(e2 - e) < 1e-6 for (t2, e2) in tab if t2 > 0):
+                continue
+            d = train_cfg("AT0x", "mup", A_N, 2, 2.0 ** e, 0, tau_ema=t, **A_KW)
+            d["notes"] += ";shared_base"
+            out.append(d)
+    return out
 
 
 A_BASE = dict(ladder="A", d_head=A_DHEAD, n_base=A_N, l_base=2)
@@ -242,6 +377,14 @@ def phase_configs(phase: str, args) -> list[dict]:
                     for clip in (None, 1.0):
                         out.append(train_cfg("clip", scheme, A_N, L, 2.0 ** e, 0, clip=clip,
                                              stop_after_frac=frac, gpu_class="gpu40", snapshots="", **A_BASE))
+    elif phase == "AT0":
+        for tau in TAU_GRID + (None,):
+            for eta in AT0_ETA_GRID:
+                d = train_cfg("AT0", "mup", A_N, 2, eta, 0, tau_ema=tau, **A_KW)
+                d["notes"] += ";shared_base"
+                out.append(d)
+    elif phase == "AT0x":
+        out = at0x_configs(_need_from(args, phase))
     elif phase in ("A0", "F2A0"):
         ladder = "A" if phase == "A0" else "F2"
         for L in (2, 4, 8, 16, 32, 64, 128, 256):
@@ -265,13 +408,23 @@ def phase_configs(phase: str, args) -> list[dict]:
                     d["notes"] += ";sigma_row" + (";shared_base" if L == 2 else "")
                     out.append(d)
     elif phase == "A1":
+        tau, _ = _tau_eta(args, phase, need_eta=False)            # tau* from AT0; the eta grid is fixed
         for L in A_DEPTHS:
             for scheme in (A_SCHEMES if L != 2 else ("mup",)):   # all schemes coincide at L = L_base
-                for eta in ETA_GRID:
-                    d = train_cfg("A1", scheme, A_N, L, eta, 0, **A_KW)
+                for eta in A_ETA_GRID:
+                    d = train_cfg("A1", scheme, A_N, L, eta, 0, tau_ema=tau, **A_KW)
                     if L == 2:
                         d["notes"] += ";shared_base"
                     out.append(d)
+    elif phase == "AT1":
+        tau_c, eta_c = _tau_eta(args, phase)
+        i = min(range(len(TAU_GRID)), key=lambda j: abs(math.log10(TAU_GRID[j] / tau_c)))
+        q = 10 ** 0.25
+        taus = [snap_tau(TAU_GRID[i] * q ** k) for k in range(-2, 3)]     # 5 quarter-decade steps around tau*
+        for L in AT1_DEPTHS:
+            for scheme in A_SCHEMES:
+                for tau in taus:
+                    out.append(train_cfg("AT1", scheme, A_N, L, eta_c, 0, tau_ema=tau, **A_KW))
     elif phase == "B1":
         for N, L in B_RUNGS[:-1]:
             for scheme in (B_SCHEMES if (N, L) != B_RUNGS[0] else ("mup",)):
@@ -280,13 +433,30 @@ def phase_configs(phase: str, args) -> list[dict]:
                     if (N, L) == B_RUNGS[0]:
                         d["notes"] += ";shared_base"
                     out.append(d)
-    elif phase in ("A2", "A3", "A1x", "B2", "B3", "B1x", "F2seeds", "F2x"):
+    elif phase in ("A2", "A3", "A1x", "A3x", "B2", "B3", "B1x", "F2seeds", "F2x"):
         from select_followups import followups   # same folder
         out = followups(phase, args.from_results, train_cfg, A_KW=A_KW, B_KW=B_KW, F2_KW=F2_KW, A_N=A_N,
                         B_RUNGS=B_RUNGS, ETA_GRID=ETA_GRID)
     else:
         raise SystemExit(f"unknown phase {phase}")
     return out
+
+
+def _need_from(args, phase):
+    if not getattr(args, "from_results", None):
+        raise SystemExit(f"{phase} needs --from <collected AT0 parquet>")
+    return args.from_results
+
+
+def _tau_eta(args, phase, need_eta=True):
+    """tau* and eta*_base: from --tau (and --eta-center, when the phase needs eta) as a manual override, else from
+    the collected AT0 results. A1 needs only tau (its eta grid is fixed); AT1 needs both."""
+    tau, eta = getattr(args, "tau", None), getattr(args, "eta_center", None)
+    if tau is not None and (eta is not None or not need_eta):
+        return float(tau), (float(eta) if eta is not None else None)
+    if tau is not None or eta is not None:
+        raise SystemExit("--tau and --eta-center go together for this phase")
+    return select_tau_eta(_need_from(args, phase))
 
 
 def write(phase, cfgs, out_dir):
@@ -320,6 +490,8 @@ def main():
     ap.add_argument("phases", nargs="+")
     ap.add_argument("--out", default="slurm/configs/s3")
     ap.add_argument("--from", dest="from_results", default=None, help="collected parquet for follow-up phases")
+    ap.add_argument("--tau", type=float, default=None, help="A1 / AT1: tau* (overrides the AT0 choice)")
+    ap.add_argument("--eta-center", type=float, default=None, help="AT1: eta*_base (with --tau)")
     a = ap.parse_args()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     for ph in a.phases:

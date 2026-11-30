@@ -5,12 +5,16 @@ Rules (plan Sec. 3):
   A2 / B2    seeds 1 and 2 at the best eta and its two neighbours, for every (scheme, size) in the sweep.
   A3         L = 128: eta*(L_base) (needed for Fig. 3 panel 4) plus a bracket {r-1, r, r+1} around the eta*
              extrapolated from a linear fit of log2 eta*(L) vs log2 L over L in {8, 16, 32, 64}; seed 0.
+  A3x        from A3: for each scheme, add any missing octave neighbour of its best point at L = 128.
+  Ladder A follow-ups inherit tau_EMA from the sweep they are chosen from (it must be a single value there), and
+  write it explicitly into every config.
   B3         top rung (512, 16), same rule as A3 with the B1 rungs.
   F2x, F2seeds   same rules as A1x and A2, for the Fig. 2 ladder (all depths up to 128 are in the sweep).
 """
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -28,21 +32,54 @@ def best_grid(x, y, i):
     return float(x[i])
 
 
+def _key(k) -> tuple:
+    """Plain Python ints in cell keys: NumPy integers would reach the JSON configs and break json.dumps."""
+    k = k if isinstance(k, tuple) else (k,)
+    return tuple(int(x) if isinstance(x, np.integer) else x for x in k)
+
+
 def _cells(df, ladder):
     key = ["scheme", "L"] if ladder == "A" else ["scheme", "N", "L"]
     base = df[df.notes.str.contains("shared_base", na=False)]
     rest = df[~df.notes.str.contains("shared_base", na=False)]
     cells = {}
     for k, g in rest.groupby(key):
-        cells[k if isinstance(k, tuple) else (k,)] = g
+        cells[_key(k)] = g
     # replicate the shared base rows for every scheme; merge (not overwrite) with any untagged rows at that size
     schemes = sorted(rest.scheme.unique())
     if len(base):
         for s in schemes:
-            k = (s,) + tuple(base.iloc[0][c] for c in key[1:])
+            k = _key((s,) + tuple(base.iloc[0][c] for c in key[1:]))
             b = base.assign(scheme=s)
             cells[k] = pd.concat([cells[k], b], ignore_index=True) if k in cells else b
     return key, cells
+
+
+# edge extensions that belong to a collected sweep: read together with it (same folder), so a follow-up of a
+# follow-up sees every point already run, and A3 / A2 see A1x's extra points (audit 2026-11-29, finding 5)
+EXTENSION_OF = {"A1x": "A1x", "A2": "A1x", "A3": "A1x", "A3x": "A3x", "B1x": "B1x", "B2": "B1x", "B3": "B1x",
+                "F2x": "F2x", "F2seeds": "F2x"}
+
+
+def read_sweep(path, phase) -> pd.DataFrame:
+    df = pd.read_parquet(path)
+    ext = EXTENSION_OF.get(phase)
+    if ext:
+        p = os.path.join(os.path.dirname(os.path.abspath(path)), f"{ext}.parquet")
+        if os.path.exists(p) and os.path.abspath(p) != os.path.abspath(path):
+            print(f"[{phase}] also reading {p}")
+            df = pd.concat([df, pd.read_parquet(p)], ignore_index=True)
+    if "kind" in df:
+        df = df[df.kind.fillna("train") == "train"]
+    return df
+
+
+def sweep_tau(df) -> float | None:
+    """The single tau_EMA of a Ladder A sweep (None = no weight decay); refuses a mixture."""
+    t = {None if (v is None or v != v or v <= 0) else float(f"{float(v):.6g}") for v in df.tau_ema}
+    if len(t) != 1:
+        raise SystemExit(f"sweep has several tau_EMA values {sorted(t, key=str)}: cannot choose one")
+    return t.pop()
 
 
 def _is_base(g) -> bool:
@@ -52,11 +89,13 @@ def _is_base(g) -> bool:
 def followups(phase, results_path, train_cfg, *, A_KW, B_KW, A_N, B_RUNGS, ETA_GRID, F2_KW=None):
     if results_path is None:
         raise SystemExit(f"{phase} needs --from <collected sweep parquet>")
-    df = pd.read_parquet(results_path)
+    df = read_sweep(results_path, phase)
     if "notes" in df:                                   # follow-ups are about the eta row only
         df = df[~df.notes.str.contains("sigma_row", na=False)]
     ladder = "B" if phase.startswith("B") else "A"      # F2 cells are keyed like Ladder A: (scheme, L)
     kw = B_KW if ladder == "B" else (F2_KW if phase.startswith("F2") else A_KW)
+    if phase in ("A1x", "A2", "A3", "A3x"):
+        kw = dict(kw, tau_ema=sweep_tau(df))
     key, cells = _cells(df, ladder)
     step = 1.0
     out = []
@@ -95,6 +134,15 @@ def followups(phase, results_path, train_cfg, *, A_KW, B_KW, A_N, B_RUNGS, ETA_G
                     if _is_base(g):
                         d["notes"] += ";shared_base"
                     out.append(d)
+        return out
+
+    if phase == "A3x":
+        for k, g in cells.items():
+            x, y, i = _best(g)
+            N, L = size_of(k)
+            for e in (x[i] - step, x[i] + step):
+                if not any(np.isclose(e, x)):
+                    out.append(train_cfg(phase, k[0], N, L, 2.0 ** float(e), 0, **kw))
         return out
 
     if phase in ("A3", "B3"):

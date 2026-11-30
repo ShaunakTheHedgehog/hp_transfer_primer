@@ -22,8 +22,8 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 
 ## 3. Optimization
 - AdamW (fused on CUDA). LR schedule: linear warmup over min(10% of steps, 375M tokens), then linear decay to 0 (`hptp/flops.py`).
-- Weight decay: λ_base = 1/(τ_EMA · η · n_steps) with τ_EMA = 0.1407, using each run's own η and step count (Fig. 3 ladders). Fig. 2 ladder: λ = 0.
-- Gradient clipping (global norm): **none** for the Fig. 2 ladder; **1.0 for every scheme** in Ladders A and B (provisional until the pilot's clip comparison). Every run logs the pre-clip grad norm and the fraction of clipped steps.
+- Weight decay: λ_base = 1/(τ_EMA · η · n_steps), using each run's own peak η and step count (Fig. 3 ladders). τ_EMA is tuned on our data at the base model (phase AT0, §7a), then held fixed and written explicitly into every Ladder A config (the code refuses a Ladder A config without it; RunConfig's own default is 0.1407). Fig. 2 ladder: λ = 0.
+- Gradient clipping (global norm): **none** for the Fig. 2 ladder; **1.0 for every scheme** in Ladders A and B (decided 2026-11-29 without a separate clip test; matches the authors' code). Every run logs the pre-clip grad norm and the fraction of clipped steps.
 - Gradient accumulation over micro-batches; loss divided by the number of micro-batches.
 
 ## 4. Precision and kernels
@@ -53,22 +53,121 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 | **F2eta** | **Fig. 2 top row** | N = 256, L ∈ {2,4,8,16,32,64,128}, η = 2^-11..2^-4 (8), σ = 0.02, seed 0; 300M tokens = 1144 steps × 128 × 2048; warmup 114 steps; λ = 0; no clip; L = 2 run once (schemes identical) |
 | F2seeds | error bars (**deferred**, 2026-11-28: single seed for now) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | **F2sigma** | **Fig. 2 bottom row** | N = 256, L ∈ {2,4,8,16,32,64,128}, σ = 2^-10..2^-2 (9; σ sets the init std of embedding, hidden W and unembedding at m_N = 1), η = 2^-8 (Table 4), seed 0; 300M tokens = 1144 steps × 128 × 2048; warmup 114 steps; λ = 0; no clip; L = 2 run once; 171 runs (9 + 3 × 6 × 9) |
-| A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ, clip 1.0 |
-| **A1, A2, A3** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ, clip 1.0; A1: η = 2^-11..2^-5 at L ≤ 64, seed 0; A2 (**deferred**): seeds 1, 2 at the 3 best η; A3: L = 128 at 3-4 η |
+| AT0 | τ_EMA tuning at the base (Ladder A, L = 2) | τ ∈ 0.01 × 10^{k/4}, k = 0..7 (0.01 .. 0.562), plus λ = 0 (9) × η = 2^-11..2^-4 (8); 72 runs; full detail §7a |
+| AT1 | does τ_EMA transfer with depth? | 5 τ centred on τ* (quarter-decade steps) × 3 schemes × L ∈ {16, 32}, at η*(L_base) from AT0; 30 runs (§7a) |
+| A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ = 0.1 at η = 2^-8 (full-run steps), clip 1.0 (§7a) |
+| **A1, A1x, A3, A3x** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ*, clip 1.0, seed 0. A1: fixed 8-point η grid 2^-11..2^-4 at L ≤ 64, τ* from AT0; A3: L = 128 at 3-4 η; A1x/A3x: grid-edge extensions (§7a) |
+| A2 | extra seeds (**deferred**, 2026-11-29) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | B0-B3 | Ladder B (fixed N/L = 32) | base (64, 2), d_head 32, SP/µP/CompleteP, rungs (64,2)..(512,16) |
 
 Seeds: a seed fixes the init and the data order; every run in a sweep with the same seed shares both (paired comparisons across η and schemes). **All main sweeps use seed 0 only** (decision 2026-11-28); the extra-seed phases (F2seeds, A2) are deferred.
 
+## 7a. Fig. 3 recipe (Ladder A), agreed 2026-11-29
+
+Reasoning: `notes/suite03_ladderA_primer.md` (batch size, steps, τ_EMA) and `notes/suite03_completep.md` §6.2-6.3. Status: agreed, **code changes not yet made** (list at the end).
+
+**Fixed for every Ladder A run**
+- Model §1: N = 256, d_head = 64 (4 heads), L ∈ {2, 4, 8, 16, 32, 64, 128}, N_base = 256, L_base = 2. Schemes: `mup` ("SP/µP"), `alpha05`, `completep`. At L = 2 they are the same network, so L = 2 is trained once (scheme label `mup`, note `shared_base`).
+- σ_init = 0.02 (the paper's σ_base, Table 4). F2sigma's L = 2 optimum is 2^-6 ≈ 0.016, with 0.02 between 2^-6 and 2^-5 on the flat bottom.
+- AdamW: β = (0.9, 0.95), ε_base = 1e-16, per-group multipliers as in §2. Clip global norm at 1.0. Seed 0 (same init and data order everywhere).
+- Tokens: 20 × P_total (V = 50257). Batch: Eq. 46 with the paper's FLOP count. Steps = ceil(tokens / (B · 2048)). Warmup = 10% of steps (the 375M-token cap never binds). Then linear decay to 0.
+
+| L | P_total | tokens | B | steps | warmup | GPU | micro (accum) | train h (est.) |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 27.3M | 0.546B | 32 | 8335 | 834 | MIG 1g.10gb | 4 (8) | 1.05 |
+| 4 | 28.9M | 0.578B | 32 | 8817 | 882 | MIG | 4 (8) | 1.43 |
+| 8 | 32.1M | 0.641B | 32 | 9781 | 978 | MIG | 4 (8) | 2.14 |
+| 16 | 38.4M | 0.767B | 48 | 7807 | 781 | MIG | 4 (12) | 3.9 |
+| 32 | 51.0M | 1.020B | 88 | 5661 | 566 | whole A100-40GB | 11 (8) | 1.3 |
+| 64 | 76.3M | 1.526B | 152 | 4901 | 490 | whole A100 | 8 (19) | 3.9 |
+| 128 | 126.8M | 2.537B | 232 | 5339 | 534 | whole A100, no grad ckpt | 8 (29) | 12.4 |
+
+Speeds are the steady tokens/s measured in F2eta: L = 2/4/8/16/32 on MIG 145k/113k/83k/55k/33k; L = 64/128 whole 110k/57k. L = 32 on a whole A100 is from mbprobe2 (224k at micro 16; L = 32 is moved to whole cards because on MIG it would take 8.6 h). Time limit per run = 3 × estimated hours + 1 h, capped at Della's 24 h (L = 128 gets 24 h, with requeue covering any overrun).
+
+**Weight decay.** λ_base = 1/(τ* · η · steps) for each run, so λ changes with depth (through steps) and along the η sweep. Fig. 3's x-axis moves η at fixed τ_EMA, as in the paper. Hidden W decay λ_base · m_N (= λ_base here); embedding and unembedding decay λ_base; LN and biases never decay. Example at τ = 0.1, η = 2^-8: λ = 0.307 / 0.290 / 0.262 / 0.328 / 0.452 / 0.522 / 0.480 for L = 2..128. Per-step decay ηλ = 1/(τ · steps) does not depend on η.
+
+**Gradient noise scale (new logging, every Ladder A run).** McCandlish et al. 2018 App. A.1, with b = micro-batch and B = full batch:
+- After the first micro-batch's backward, record s_b = ‖g_b‖² (times accum², undoing the loss scaling).
+- After the last micro-batch, record s_B = ‖g_B‖² (the pre-clip global norm we already compute).
+- Average both over each 20-step logging window. Then |G|² ≈ (B·s_B − b·s_b)/(B − b), tr Σ ≈ (s_b − s_B)/(1/b − 1/B), and B_simple = tr Σ / |G|² in sequences.
+- Logged in `curves.parquet` (`noise_sb`, `noise_sB`, `noise_n` per row). The result row has `noise_G2_late`, `noise_trS_late`, `noise_Bsimple_late` (second half of training) and `noise_Bsimple_f10` .. `f100` (each tenth), all as ratios of step-weighted means. Needs accum ≥ 2 (true for every Ladder A size). Read-only: training is unchanged (tested).
+
+**Phases, in order**
+1. **AT0: tune τ_EMA at the base** (L = 2, shared base, MIG, 72 runs, ≈ 76 MIG-h, ≈ 6 h at %14). Kept (user, 2026-11-29): its τ* sets τ for A1 and the later phases. Exactly the L = 2 Fig. 3 run: 0.546B tokens, B = 32, 8335 steps, 834 warmup, clip 1.0, seed 0.
+   - Grid (revised 2026-11-29): τ ∈ {0.01, 0.0178, 0.0316, 0.0562, 0.1, 0.178, 0.316, 0.562} (quarter decades) plus τ = None (λ = 0), crossed with η ∈ {2^-11, ..., 2^-4} (8 values, widened 2026-11-29).
+   - **Selection** (`make_configs.select_tau_eta`). τ* = the τ whose best loss over η is lowest. τ values within 0.01 nats of it (our tie rule, §13) count as tied, and the tie goes to the one closest in log to 0.1. η*(L_base) = the best η at τ*.
+   - Edge rule (phase AT0x): complete the 3 × 3 neighbourhood (one τ step, one η octave) of the best point; nothing is added when it is interior. A1 then reads AT0 + AT0x together.
+   - If λ = 0 wins outright (by more than 0.01 nats), we stop and discuss.
+   - We also report τ* separately for each η (Wang & Aitchison: it should not depend on η).
+2. **A0: coordinate gate** (runs alongside AT0).
+   - 72 ten-step runs: L ∈ {2..256} × 3 schemes × seeds {0, 1, 2}, constant η = 2^-8, Eq. 46 batch per L, λ from τ = 0.1 with the full run's step count, clip 1.0, any 40 GB GPU.
+   - The exact τ doesn't matter over 10 steps (decay per step 1/(0.1 × 8335) ≈ 1.2e-3 at L = 2).
+   - Pass criteria as in F2A0: CompleteP's final-layer update flat in L; SP/µP's growing; Desideratum 2 collapse for α ∈ {0.5, 1}.
+3. **A1: the Fig. 3 η sweep** (after AT0 and A0 pass; 128 runs: 8 at L = 2, then 3 schemes × 5 depths × 8).
+   - η ∈ {2^-11, ..., 2^-4} (fixed 8-point grid, the same as AT0's; user 2026-11-29, replacing the 7 points centred on η*(L_base)), τ = τ* for every run, L ∈ {2, 4, 8, 16, 32, 64}. `--tau` alone overrides AT0's τ* by hand.
+   - The L = 2 row repeats AT0's 8 τ* configs exactly. That's deliberate: it measures run-to-run GPU noise on identical configs.
+   - MIG ≈ 187 MIG-h; whole ≈ 123 A100-h.
+4. **AT1: does τ transfer?** (submitted right after A1, at lower priority; 30 runs, ≈ 59 MIG-h + 19 A100-h).
+   - 5 τ values centred on τ* (τ* × 10^{-2/4..2/4}) × 3 schemes × L ∈ {16, 32}, all at η*(L_base).
+   - Read-out: τ*(scheme, L) against τ*(L = 2). A drift is reported as a finding, and nothing is re-tuned. For α = 0.5, the hidden weights' effective timescale is τ · (L/2)^{1/2} (primer §2.4).
+5. **A1x: grid edges.** If a (scheme, L) cell's best η is at the grid edge, add the next octave beyond it (`select_followups.py`).
+6. **A3: L = 128** (after A1 at L ≤ 64 is complete; ≈ 12 runs × 12.4 h ≈ 149 A100-h; one wave at throttle 12).
+   - Per scheme: η*(L_base) (the panel-4 point) plus {r−1, r, r+1}. Here r is log2 η* at L = 128, extrapolated from a straight-line fit of log2 η*(L) vs log2 L over L ∈ {8, 16, 32, 64} and rounded to the grid. Overlaps are merged, so 3-4 η per scheme. τ = τ*.
+7. **A3x:** for each scheme, add any missing octave neighbour of its best L = 128 point (+12.4 h).
+8. **Readouts:**
+   - AT0 heat map (loss vs τ and η);
+   - AT1 loss-vs-τ curves;
+   - Fig. 3 four panels plus η* vs L (`plot_fig3.py` on A1, A1x, A3, A3x);
+   - B_simple vs training progress per L, with Eq. 46's B marked;
+   - fraction of clipped steps vs L.
+
+**Throttles and timing.**
+- MIG arrays %14 (Della's cap for us); whole-A100 arrays %12 (raised from 8, 2026-11-29). Defaults in `submit_s3.sh`, overridable with THR_MIG / THR_GPU40 / THR_FULL.
+- Della may hold tasks pending if its own per-user limits are lower; nothing fails.
+- Arrays submitted earlier get priority, so A1 goes before AT1.
+- Rough timeline, ignoring queue waits:
+  - AT0 + A0: about 0-6 h.
+  - A1 + AT1: about 6-24 h. The whole-A100 part finishes around 18 h, the MIG part around 24 h.
+  - A3: one wave of about 12.5 h, finishing around 36-38 h.
+- Total GPU time ≈ 330 MIG-h + ≈ 300 A100-h.
+- Peak scratch use ≈ 12 GB plus ≤ ~30 GB of resume checkpoints while 12 L = 128 runs are going.
+
+**Approvals.** Every Della step needs your separate yes:
+1. push the code to GitHub and pull it on Della;
+2. submit AT0 + A0;
+3. after we look at AT0: submit A1 and AT1;
+4. submit A3 (and any A1x/A3x).
+
+**Code changes before AT0** (done 2026-11-29: 96 tests pass; local MPS dry run of real AT0 and A1 configs; `scripts/preflight_ladderA.py` passes on AT0, A0, A1, AT1, A3):
+1. `hptp/train.py`: noise-scale logging, as above.
+2. `make_configs.py`:
+   - an `A_HW` table (table above) with time limits;
+   - phases AT0 and AT1, with τ in the run id;
+   - A1 taking τ* (and AT1 taking τ* and η*(L_base)) from the collected AT0 parquet (`--from`), with `--tau` / `--eta-center` as a manual override;
+   - every Ladder A config carrying τ* explicitly (the RunConfig default is 0.1407).
+3. `select_followups.py`: A1x/A3 read A1's actual η grid and τ* from the results instead of the old fixed `ETA_GRID` (2^-11..2^-5).
+4. `slurm/submit_s3.sh`: whole-A100 throttle 12.
+5. Plots (`suites/s3_completep/plot_tau.py at0 | at1 | noise`): AT0 heat map, AT1 curves, B_simple and clipping vs depth.
+6. Pre-flight script for the real Ladder A configs. It checks:
+   - parse and unique ids;
+   - B, steps, warmup and tokens against the table;
+   - λ = 1/(τηS) per run;
+   - micro divides B;
+   - hardware class and time limit;
+   - init stds;
+   - identical initial weights across schemes at each L.
+
 ## 8. What every run records
 - `results/<phase>/<run_id>.parquet`: full config, sizes, λ, final validation loss, final train loss, grad-norm stats, clipped fraction, spikes, throughput, MFU, git commit.
-- `runs/<phase>/<run_id>/curves.parquet`: training loss, LR and grad norm every 20 steps; validation loss on the first 1M validation tokens at 10 evenly spaced steps (the last is the final step). The reported final `val_loss` is a separate evaluation on the full 20M-token split.
+- `runs/<phase>/<run_id>/curves.parquet`: training loss, LR and grad norm every 20 steps; validation loss on the first 1M validation tokens at 9 evenly spaced steps (each tenth of training; the tenth mark is the last step, where only the final evaluation runs). The reported final `val_loss` is that final evaluation on the full 20M-token split (corrected after the 2026-11-29 audit).
 - `runs/<phase>/<run_id>/coords.parquet` and `coord_blocks.parquet`: coordinate statistics on a fixed probe (4 validation sequences × 256 tokens) after 0, 1, 2, 4, … updates and every 5% of training (residual-stream change, logits, per-block branch changes, attention logits, AdamW step size and ε regime per group).
+- Ladder A onward (once implemented): first-micro-batch and full-batch squared gradient norms per logging window, and the gradient noise scale B_simple derived from them (§7a).
 - **Checkpoints:** one resume checkpoint per running job (full state, rewritten every 30 min, deleted when the run finishes). **No saved models** of any kind: a run is fully determined by its config, seed and git commit, so any model we want later is retrained (≤ 1.5 A100-h for a Fig. 2 run; GPU kernels make the copy equal up to normal numerical noise, not bit for bit).
 
 ## 9. Compute environment
 - Local: MacBook (M3, MPS), Python venv `.venv-hptp`, PyTorch 2.15; unit tests only.
 - Della: everything in `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (`repo/`, `venv/`, `raw/`, `data/`, `runs/`, `results/`, `smoke/`, `cache/`), with every cache redirected there by `slurm/della_env.sh`. Lab group scratch: 5 TiB cap, 480 GiB used on 2026-11-27; our footprint ~12 GB (venv 5.7 GB, data 5.8 GB) plus temporary resume checkpoints of running jobs (≤ ~20 GB at the busiest). Software (set up 2026-11-27): module `anaconda3/2026.7` → Python 3.14.6; venv with PyTorch 2.15.0+cu132 (CUDA 13.2), numpy, pandas, pyarrow, tiktoken, matplotlib, pytest, huggingface_hub, `pip install -e repo`; installed with `--no-cache-dir`; 82 unit tests pass on Della. Login node GPU: A100-PCIE-40GB, driver 615.71. venv size 5.7 GB.
-- Jobs: one GPU per run; array jobs throttled (`slurm/submit_s3.sh`); logs in `logs_<tag>/`. Fig. 2 ladder: 1g.10gb MIG slices for L ≤ 32, whole A100-40GB cards (`nomig&gpu40`, class "full") for L = 64, 128 (`F2_HW`, §11). Ladders A and B still use the older rule (MIG / `gpu40` / full by estimated A100-hours) until they get measured tables like `F2_HW`. Della allows us 14 running MIG jobs at once; we throttle whole-A100 arrays at 8.
+- Jobs: one GPU per run; array jobs throttled (`slurm/submit_s3.sh`); logs in `logs_<tag>/`. Fig. 2 ladder: 1g.10gb MIG slices for L ≤ 32, whole A100-40GB cards (`nomig&gpu40`, class "full") for L = 64, 128 (`F2_HW`, §11). Ladder A: L ≤ 16 on MIG, L ≥ 32 on whole A100s (`A_HW`, §7a; to be implemented). Ladder B still uses the older rule (MIG / `gpu40` / full by estimated A100-hours). Della allows us 14 running MIG jobs at once; we throttle whole-A100 arrays at 12 (8 through F2).
 
 ## 10. How to reproduce a phase (from `repo/` on Della)
 ```
@@ -87,6 +186,17 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 - 2026-11-28 (after the second dual audit, `.audit/20261128-0129/REPORT.md`): (1) a run counts as diverged only when its loss becomes non-finite; finite-but-large losses train to the end and report their real validation loss (the old extra cap of 1.5 ln V would have stopped every σ = 2^-2 run at step 0). (2) **Single seed (0) for all main sweeps**, paired across η and schemes; η* = the grid point with the lowest loss, no error bars for now. This matches the paper, which reports no seeds or error bars for Fig. 2/3, and its public code (EleutherAI/nanoGPT-mup, branch `completep`), which uses one fixed seed per run; only its coordinate checks use 3 seeds, as ours do. The bootstrap in `plot_fig3.py` resamples seeds independently per η (audit item 2) and must be made paired before any multi-seed analysis. (3) No paper-exact Fig. 7 phase: the per-ladder coordinate gates (F2A0, A0, B0) and the smoke test cover the Fig. 7 behavior.
 - 2026-11-28: FineWeb-Edu from llm.c's GPT-2 token shards (28 train shards + validation, 5.8 GB) instead of downloading and tokenizing parquet files.
 - 2026-11-28: Fig. 2 hardware per depth from measured speeds (`F2_HW` in make_configs.py): L≤32 on MIG 1g.10gb slices at micro-batch 4; L=64 (micro 8, for memory headroom) and L=128 (micro 8, no gradient checkpointing) on whole A100-40GB cards (`nomig&gpu40`), never 3g.40gb slices. GPU memory peaks ≤ 63% of the card (≤ 5.4 of 9.5 GB on MIG); `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. Time limits = 3× expected training time + 1 h (`tlim_h` note; Della gpu-short QOS allows 24 h); a run that still hits its limit checkpoints and requeues.
+
+- 2026-11-29: Fig. 3 (Ladder A) recipe, §7a. The decisions:
+  - τ_EMA is tuned at the base model (AT0), its transfer is tested at L ∈ {16, 32} (AT1), and it is not re-tuned per scheme;
+  - the A1 η grid is centred on AT0's η*(L_base);
+  - clip at 1.0 without a separate clip test;
+  - seed 0 only (A2 deferred);
+  - L = 128 at 3-4 η per scheme;
+  - log the gradient noise scale;
+  - whole-A100 throttle 12.
+
+  Background: `notes/suite03_ladderA_primer.md`.
 
 ## 12. Run log
 | Date | Phase | Git commit | Slurm job IDs | GPU | Status / notes |

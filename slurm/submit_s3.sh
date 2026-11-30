@@ -6,7 +6,8 @@
 #
 # Reads slurm/configs/s3/${PHASE}_<class>.jsonl (written by suites/s3_completep/make_configs.py).
 # Logs go to logs_${RUN_TAG}/<jobname>_<jobid>_<task>.{out,err}.
-# Throttles (max array tasks running at once) keep us a good citizen: MIG 32 (1/7 GPU each), gpu40 12, full A100 8.
+# Throttles (max array tasks running at once) keep us a good citizen: MIG 14 (1/7 GPU each), gpu40 12, whole A100 12
+# (Ladder A plan, notes/suite03_recipe.md Sec. 7a; override with THR_MIG / THR_GPU40 / THR_FULL).
 set -euo pipefail
 PHASE=$1
 TAG=$2
@@ -38,9 +39,9 @@ for l in open('$f'):
     if 'tlim_h=' in n: t=max(t, float(n.split('tlim_h=')[1].split(';')[0])*d.get('stop_after_frac',1.0))
 print(m, t)")"
     case "$cls" in
-        mig)   opts=(--partition=mig --gres=gpu:1 --cpus-per-task=1); factor=10.5; thr=32 ;;
-        gpu40) opts=(--gres=gpu:1 --constraint=gpu40 --cpus-per-task=4 --mem=48G); factor=3.0; thr=12 ;;
-        full)  opts=(--gres=gpu:1 --constraint="${FULL_CONSTRAINT}" --cpus-per-task=4 --mem=64G); factor=1.5; thr=8 ;;
+        mig)   opts=(--partition=mig --gres=gpu:1 --cpus-per-task=1); factor=10.5; thr=${THR_MIG:-14} ;;
+        gpu40) opts=(--gres=gpu:1 --constraint=gpu40 --cpus-per-task=4 --mem=48G); factor=3.0; thr=${THR_GPU40:-12} ;;
+        full)  opts=(--gres=gpu:1 --constraint="${FULL_CONSTRAINT}" --cpus-per-task=4 --mem=64G); factor=1.5; thr=${THR_FULL:-12} ;;
         full_short) opts=(--gres=gpu:1 --constraint="${FULL_CONSTRAINT}" --cpus-per-task=4 --mem=64G --signal=B:USR1@360); factor=0; thr=1 ;;
         local) echo "skip $f (local only)"; continue ;;
         *) echo "unknown class $cls"; exit 1 ;;

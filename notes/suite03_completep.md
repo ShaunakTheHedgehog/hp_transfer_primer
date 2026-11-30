@@ -558,19 +558,25 @@ With the paper's FLOP count for Eq. 46 (now in `hptp/flops.py`, tested against T
 | 2 | 1.6M | 27.3M | 0.546B | 32 | 8335 | 834 | 0.24 | MIG |
 | 4 | 3.2M | 28.9M | 0.578B | 32 | 8817 | 882 | 0.29 | MIG |
 | 8 | 6.3M | 32.1M | 0.641B | 32 | 9781 | 978 | 0.42 | MIG |
-| 16 | 12.6M | 38.4M | 0.767B | 48 | 7807 | 781 | 0.72 | gpu40 |
-| 32 | 25.3M | 51.0M | 1.020B | 88 | 5661 | 566 | 1.56 | gpu40 |
-| 64 | 50.5M | 76.3M | 1.526B | 152 | 4901 | 490 | 4.11 | gpu40 |
-| 128 | 101.1M | 126.8M | 2.536B | 232 | 5339 | 534 | 12.76 | full A100 |
+| 16 | 12.6M | 38.4M | 0.767B | 48 | 7807 | 781 | 0.72 | MIG |
+| 32 | 25.3M | 51.0M | 1.020B | 88 | 5661 | 566 | 1.56 | whole A100 |
+| 64 | 50.5M | 76.3M | 1.526B | 152 | 4901 | 490 | 4.11 | whole A100 |
+| 128 | 101.1M | 126.8M | 2.536B | 232 | 5339 | 534 | 12.76 | whole A100, no grad ckpt |
 
 \*Hardware FLOPs at 60 TFLOP/s (§6.1). The plan's original table had $B$ = 40, 80, 136, 208 at $L$ = 16-128 from a different FLOP count.
 
-| phase | purpose | runs | A100-h (plan) | A100-h (§6.2 recount) |
-|---|---|---|---|---|
-| A0 coord check | gate (§5.3a) at Ladder A's own settings | 72 short | ~5 | ~5 |
-| A1 $\eta$ sweep | $\eta\in\{2^{-11},\dots,2^{-5}\}$ (7 values) at every $L\in\{2,\dots,64\}$, every scheme, seed 0; $L = 2$ shared | 7 + 3·5·7 = 112 | ~186 | ~151 |
-| A2 seeds | per (scheme, $L\le 64$): the 3 $\eta$ around that depth's best, seeds 1-2 | ~98 | ~160 | ~129 |
-| A3 $L = 128$ | 3-4 $\eta$ per scheme, seed 0: $\eta^*(L_\text{base})$ plus a bracket around the extrapolated $\eta^*(L)$ | ~10 | ~130 | ~134 |
+**Plan agreed 2026-11-29** (full recipe: `notes/suite03_recipe.md` §7a; background: `notes/suite03_ladderA_primer.md`). It replaces the earlier phase table (A1 on a fixed $2^{-11}..2^{-5}$ grid, seeds in A2, $\tau_\text{EMA}$ fixed at 0.1407):
+
+| phase | purpose | runs | GPU time |
+|---|---|---|---|
+| AT0 | tune $\tau_\text{EMA}$ at $L_\text{base} = 2$: $\tau\in 0.01\times10^{k/4}$, $k = 0..7$ (0.01 to 0.562) plus $\lambda = 0$, crossed with $\eta \in 2^{-11..-4}$ | 72 | ≈ 76 MIG-h |
+| A0 | coordinate gate at Ladder A's settings ($\lambda$ from $\tau = 0.1$) | 72 short | a few A100-h |
+| A1 | $\eta$ sweep, fixed grid $2^{-11..-4}$ (8 values), $L \le 64$, $\tau = \tau^*$ from AT0, seed 0 | 128 | ≈ 187 MIG-h + 123 A100-h |
+| AT1 | does $\tau^*$ transfer? 5 $\tau$ centred on $\tau^*$ × 3 schemes × $L\in\{16, 32\}$ at $\eta^*(L_\text{base})$ | 30 | ≈ 59 MIG-h + 19 A100-h |
+| A3 | $L = 128$: $\eta^*(L_\text{base})$ plus a 3-point bracket around the extrapolated $\eta^*$ | ≈ 12 | ≈ 149 A100-h |
+| A2 | seeds 1-2 (**deferred**) | – | – |
+
+Every run also logs the gradient noise scale $B_\text{simple}$ (McCandlish et al. 2018), to check on our data whether Eq. 46's batches sit near the critical batch.
 
 If a minimum lands on the edge of the grid, we add a point and rerun that (scheme, $L$).
 
@@ -608,7 +614,7 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 **Open.**
 
 1. **Della scratch space:** checked 2026-11-27 (group 480 GiB of 5 TiB); ours about 12 GB plus temporary checkpoints (§6.5).
-2. **Fig. 3 clipping, final call.** Provisionally clip = 1.0 for every scheme in Ladders A and B (`FIG3_CLIP` in `make_configs.py`). The Della pilot's clip phase (Ladder A settings, $L\in\{16, 64\}$) confirms or overturns it.
+2. **Fig. 3 clipping, final call: decided 2026-11-29.** Clip = 1.0 for every scheme in Ladders A and B (`FIG3_CLIP` in `make_configs.py`), as in the authors' code. The planned pilot clip phase was never run; we accept the depth-dependent firing noted in item 12 and log the clipped fraction in every run.
 
 **Decided 2026-11-27.**
 
@@ -621,11 +627,21 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 9. **Checkpoints:** resume checkpoints only (deleted when each run finishes); no saved models (§6.5).
 10. **FLOP count for Eq. 46:** the paper's convention, reconstructed from Table 5 (§6.2). Done in `hptp/flops.py`, with a test against six Table 5 rows.
 11. **Coordinate checks:** each ladder's own settings (constant LR in the 10-step gates), toy-size depth and width sweeps in the smoke test, and logging in every main run (§5.3). Fig. 7's exact $\eta$ is not needed. RMS units whenever the width changes.
-12. **Clipping plan.** Fig. 2: none, as close to the theory as possible. Fig. 3: clipping for every scheme, as is common practice (GPT-3, Llama and nanoGPT clip at 1.0; nanochat does not clip), pending the pilot (item 2). Part 1 of the comparison (smoke test, $N = 64$): clip = 1.0 changed final losses by at most 0.07 nats and moved no optimum, although it fired on 50-90% of steps at small $\eta$. That fits how Adam works: Adam divides by a running estimate of the gradient's size, so scaling every gradient by the same factor changes nothing (for small ε). Clipping only matters through how much the scaling factor varies from step to step, e.g. when it tames a spike. One thing to watch in Fig. 3: the global gradient norm grows with the number of parameters, so clipping can fire more often in deeper models, which is a depth-dependent effect. Every run logs the fraction of clipped steps, so we can see it.
+12. **Clipping plan.** Fig. 2: none, as close to the theory as possible. Fig. 3: clipping for every scheme, as is common practice (GPT-3, Llama and nanoGPT clip at 1.0; nanochat does not clip), decided without a separate test (item 2). Part 1 of the comparison (smoke test, $N = 64$): clip = 1.0 changed final losses by at most 0.07 nats and moved no optimum, although it fired on 50-90% of steps at small $\eta$. That fits how Adam works: Adam divides by a running estimate of the gradient's size, so scaling every gradient by the same factor changes nothing (for small ε). Clipping only matters through how much the scaling factor varies from step to step, e.g. when it tames a spike. One thing to watch in Fig. 3: the global gradient norm grows with the number of parameters, so clipping can fire more often in deeper models, which is a depth-dependent effect. Every run logs the fraction of clipped steps, so we can see it.
 13. **No "without bias and LN scaling" column.** Our $\alpha = 0.5$ always uses Table 1's LN and bias LR $\eta\,m_L^{-1/2}$ (`param_tables.py`, `depth=True`). For CompleteP the fix is $m_L^0 = 1$, a no-op. §2.4 explains the failure it prevents.
 14. **Numerical precision (nanochat as the template).** fp32 stored weights, gradients and AdamW states; bf16 matmuls (autocast on CUDA); logits upcast to fp32 for the loss. This is nanochat's recipe, with one deliberate difference: our residual stream and LayerNorms stay in fp32, while nanochat's run in bf16. bf16 rounds each addition to about 1/512 of the stream's size, and under CompleteP each block adds about 1/L of it (1/128 at $L = 128$), so a bf16 stream could blur the very depth effect we measure. nanochat (20-32 layers, no $1/L$ multiplier) does not face this. Our embeddings are also stored in fp32 (nanochat: bf16, to save memory we do not need).
 15. **Attention kernel: FlexAttention.** PyTorch's FlexAttention lets us add the ALiBi bias inside a fused, FlashAttention-style kernel that `torch.compile` generates, with no extra dependency. It is the standard PyTorch way to run attention variants like ALiBi. The usual alternatives are worse fits here: PyTorch's built-in SDPA with an explicit bias matrix falls back to slower kernels and stores the bias in bf16; FlashAttention-2 supports ALiBi natively and may be somewhat faster, but needs a compiled package matched to Della's CUDA and PyTorch versions; FlashAttention-3 targets H100s, not Della's A100s. Uncompiled calls (coordinate gates, smoke runs) now use a separately compiled FlexAttention instead of PyTorch's slow reference path. The Della pilot measures throughput; if attention dominates the time at large depth, FlashAttention-2 is the fallback to consider.
 16. **Code audit (dual, 2026-11-27):** 41 spec items checked by two independent auditors with independent float64 references; 251 tests. One violation (final validation loss on 10M instead of 20M tokens) and minor issues (follow-up selection at the shared base, a Slurm signal race, $HOME writes on Della, plot pooling, fp32 grad-norm accumulator, global RNG use in the probe), all fixed with regression tests. Not verifiable without a GPU: the CUDA paths (bf16 autocast, compile, fused AdamW, compiled FlexAttention); the smoke test on Della and the pilot cover them. Report: `.audit/20261127-2002/REPORT.md`.
+
+20. **Ladder A plan (2026-11-29):**
+    - $\tau_\text{EMA}$ is tuned at $L_\text{base}$ (AT0), and its transfer is tested at $L \in \{16, 32\}$ (AT1). It is not tuned separately per scheme: at $L = 2$ the schemes are the same network, and per-scheme tuning at depth would be tuning at the large model.
+    - Revised the same day: AT0's $\tau$ grid is quarter decades from 0.01 to 0.562, and both AT0 and A1 use the fixed $\eta$ grid $2^{-11..-4}$ (8 values; AT0 72 runs with the $\lambda = 0$ column, A1 128 runs). AT0 is kept and sets $\tau^*$ for A1; A0 uses $\tau = 0.1$; $\tau$ ties within 0.01 nats go to the value closest to 0.1. Batch, steps and warmup in AT0 and A0 are the Fig. 3 ones (Eq. 46), since the best $\tau$ depends on the training length.
+    - Seed 0 only; A2 is deferred.
+    - $L = 128$ runs at 3-4 $\eta$ per scheme.
+    - Every run logs the gradient noise scale.
+    - The whole-A100 throttle is 12.
+
+    Recipe: `notes/suite03_recipe.md` §7a.
 
 **Paper inconsistencies, resolved.**
 
