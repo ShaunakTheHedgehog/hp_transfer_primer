@@ -571,8 +571,8 @@ With the paper's FLOP count for Eq. 46 (now in `hptp/flops.py`, tested against T
 |---|---|---|---|
 | AT0 | tune $\tau_\text{EMA}$ at $L_\text{base} = 2$: $\tau\in 0.01\times10^{k/4}$, $k = 0..7$ (0.01 to 0.562) plus $\lambda = 0$, crossed with $\eta \in 2^{-11..-4}$ | 72 | ≈ 76 MIG-h |
 | A0 | coordinate gate at Ladder A's settings ($\lambda$ from $\tau = 0.1$) | 72 short | a few A100-h |
-| A1 | $\eta$ sweep, fixed grid $2^{-11..-4}$ (8 values), $L \le 64$, $\tau = \tau^*$ from AT0, seed 0 | 128 | ≈ 187 MIG-h + 123 A100-h |
-| AT1 | does $\tau^*$ transfer? 5 $\tau$ centred on $\tau^*$ × 3 schemes × $L\in\{16, 32\}$ at $\eta^*(L_\text{base})$ | 30 | ≈ 59 MIG-h + 19 A100-h |
+| A1 | $\eta$ sweep, fixed grid $2^{-11..-4}$ (8 values), $L \le 64$, $\tau = \tau^* = 0.178$ from AT0 (2026-11-30), seed 0 | 128 | ≈ 187 MIG-h + 123 A100-h |
+| AT1 | does $\tau^*$ transfer? $\tau \in \{0.056, 0.1, 0.178, 0.316, 0.562\}$ × 3 schemes × $L\in\{16, 32\}$ at $\eta^*(L_\text{base}) = 2^{-7}$ | 30 | ≈ 59 MIG-h + 19 A100-h |
 | A3 | $L = 128$: $\eta^*(L_\text{base})$ plus a 3-point bracket around the extrapolated $\eta^*$ | ≈ 12 | ≈ 149 A100-h |
 | A2 | seeds 1-2 (**deferred**) | – | – |
 

@@ -142,9 +142,8 @@ def test_tau_selection_rules(tmp_path):
     p = _fake_at0(tmp_path, 0.316228, -7)
     tau, eta = mc.select_tau_eta(str(p), verbose=False)
     assert tau == pytest.approx(0.316228) and eta == 2.0 ** -7               # clear winner, not pulled to 0.1
-    a1 = _make("A1", tmp_path, str(p))
-    assert {c["tau_ema"] for c in a1} == {0.316228}
-    assert sorted({round(math.log2(c["eta"])) for c in a1}) == list(range(-11, -3))     # grid fixed, tau from AT0
+    with pytest.raises(SystemExit, match="pinned"):                         # A1 must agree with the pinned AT0
+        _make("A1", tmp_path, str(p))                                        # result (tau* 0.178; tests/test_tau_pinned)
     # a tie within 0.01 nats goes to the tau closest to 0.1
     flat = pd.read_parquet(p).assign(val_loss=lambda d: np.where(d.tau_ema.isna(), 9.0, 3.5 +
                                      0.03 * (np.log2(d.eta) + 7) ** 2 + 0.001 * np.log10(d.tau_ema.fillna(1))))

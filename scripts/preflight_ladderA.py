@@ -1,7 +1,7 @@
 """Pre-flight check of real Ladder A run configs before submitting (notes/suite03_recipe.md Sec. 7a).
 
     python scripts/preflight_ladderA.py slurm/configs/s3 AT0 A0
-    python scripts/preflight_ladderA.py slurm/configs/s3 A1 AT1 --tau 0.1 --init
+    python scripts/preflight_ladderA.py slurm/configs/s3 A1 AT1 --tau 0.177828 --eta-center 0.0078125 --init
 
 Every expected value below is written out here, independently of make_configs.py and of RunConfig's defaults, and
 EVERY field of every config is compared (a field this script does not know about fails). Per config:
@@ -12,7 +12,7 @@ EVERY field of every config is compared (a field this script does not know about
   * coordinate gates (A0): all fixed settings (FIXED_COORD), the ladder's B, lambda from tau = 0.1 with the full
     run's steps, gradient checkpointing for L >= 64.
 Per phase: the exact set of runs (grid, schemes, depths, seeds, count), one tau where there must be one (equal to
---tau when given), unique run ids. With --init: at every depth present, init std per group = sigma and identical
+--tau when given; AT1's eta equal to --eta-center when given), unique run ids. With --init: at every depth present, init std per group = sigma and identical
 initial weights across schemes. Exits non-zero at the first failed check (audit 2026-11-29, finding 1).
 """
 from __future__ import annotations
@@ -126,7 +126,7 @@ def _on_grid(x, grid):
     return any(close(x, g, 1e-9) for g in grid)
 
 
-def check_phase(ph, rows, tau_expect):
+def check_phase(ph, rows, tau_expect, eta_expect=None):
     ids = [d["run_id"] for d in rows]
     check(len(ids) == len(set(ids)), f"{ph}: duplicate run ids")
     if ph == "A0":
@@ -157,6 +157,8 @@ def check_phase(ph, rows, tau_expect):
             check(cells == want, f"A1: run set differs ({len(cells)} runs)")
         if ph == "AT1":
             check(len({r.eta for r in runs}) == 1 and _on_grid(runs[0].eta, ETA_GRID), f"AT1: eta")
+            if eta_expect is not None:
+                check(close(runs[0].eta, eta_expect, 1e-9), f"AT1: eta {runs[0].eta} != expected {eta_expect}")
             ts = sorted(taus)
             check(len(ts) == 5 and all(abs(math.log10(ts[i + 1] / ts[i]) - 0.25) < 1e-4 for i in range(4)),
                   f"AT1: tau values {ts}")
@@ -210,12 +212,13 @@ def main(argv=None):
     ap.add_argument("cfg_dir")
     ap.add_argument("phases", nargs="+")
     ap.add_argument("--tau", type=float, default=None, help="tau* the A1/A3/AT1 configs must carry (from AT0)")
+    ap.add_argument("--eta-center", type=float, default=None, help="eta*_base the AT1 configs must carry (from AT0)")
     ap.add_argument("--init", action="store_true", help="also build models (a few seconds per depth)")
     a = ap.parse_args(argv)
     for ph in a.phases:
         rows = load(a.cfg_dir, ph)
         check(rows, f"{ph}: no configs in {a.cfg_dir}")
-        print(f"{ph}: OK, {check_phase(ph, rows, a.tau)}")
+        print(f"{ph}: OK, {check_phase(ph, rows, a.tau, a.eta_center)}")
         if a.init and any(d.get("kind") == "train" for d in rows):
             check_init(rows)
     print("pre-flight passed")

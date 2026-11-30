@@ -26,8 +26,9 @@ Phases (order of work: notes/suite03_completep.md Sec. 6.0)
                             no weight decay, x eta 2^-11 .. 2^-4 (72 runs)
   AT0x                      if AT0's best point lacks a neighbour on the (tau, eta) lattice, add it
   A0                        Ladder A coordinate gate: Eq. 46 batch, clip 1.0, tau = 0.1 at eta = 2^-8, 10 steps
-  A1      --from AT0        Fig. 3 eta sweep: eta 2^-11 .. 2^-4 (8 values) x L in {2..64} x 3 schemes, at tau*
-  AT1     --from AT0        tau transfer: 5 tau centred on tau* x 3 schemes x L in {16, 32}, at eta*_base
+  A1                        Fig. 3 eta sweep: eta 2^-11 .. 2^-4 (8 values) x L in {2..64} x 3 schemes, at
+                            tau* = A_TAU_STAR = 0.178 (AT0, 2026-11-30; --from AT0.parquet re-checks it)
+  AT1                       tau transfer: 5 tau centred on tau* x 3 schemes x L in {16, 32}, at eta*_base = 2^-7
   A1x     --from A1         grid-edge extension (one octave beyond)
   A3      --from A1         L = 128: eta*_base plus {r-1, r, r+1} around the eta* extrapolated from L = 8..64
   A3x     --from A3         missing neighbour of A3's best point
@@ -75,6 +76,10 @@ TAU_TIE_NATS = 0.01            # tau values within this of the best count as tie
 TAU_TIE_TARGET = 0.1
 NOWD_MARGIN = 0.01             # no weight decay beating every tau by more than this stops the plan (talk first)
 AT1_DEPTHS = (16, 32)
+# AT0 result (collected 2026-11-30, job 18644379; recipe run log): the values A1, AT1 and the later phases use.
+# With --from AT0.parquet the selection is re-run and must agree with these; --tau / --eta-center override by hand.
+A_TAU_STAR = 0.177828          # = 0.01 * 10^(5/4); tied with 0.316 and 0.562 within 0.01 nats, the tie goes toward 0.1
+A_ETA_STAR_BASE = 2.0 ** -7
 A_TAU_PHASES = ("AT0", "AT0x", "A1", "AT1", "A1x", "A2", "A3", "A3x")
 
 # Ladder A hardware (notes/suite03_recipe.md Sec. 7a): L -> (GPU class, micro-batch, grad checkpointing, tokens/s).
@@ -449,14 +454,22 @@ def _need_from(args, phase):
 
 
 def _tau_eta(args, phase, need_eta=True):
-    """tau* and eta*_base: from --tau (and --eta-center, when the phase needs eta) as a manual override, else from
-    the collected AT0 results. A1 needs only tau (its eta grid is fixed); AT1 needs both."""
+    """tau* and eta*_base. A1 needs only tau (its eta grid is fixed); AT1 needs both.
+    Order: --tau (and --eta-center when the phase needs eta) as a manual override; else the pinned AT0 result
+    (A_TAU_STAR, A_ETA_STAR_BASE). With --from AT0.parquet the selection is re-run and must reproduce the pinned
+    values, so a stale constant or a changed AT0 file stops config writing instead of passing silently."""
     tau, eta = getattr(args, "tau", None), getattr(args, "eta_center", None)
     if tau is not None and (eta is not None or not need_eta):
         return float(tau), (float(eta) if eta is not None else None)
     if tau is not None or eta is not None:
         raise SystemExit("--tau and --eta-center go together for this phase")
-    return select_tau_eta(_need_from(args, phase))
+    if getattr(args, "from_results", None):
+        t, e = select_tau_eta(args.from_results)
+        if not (math.isclose(t, A_TAU_STAR, rel_tol=1e-6) and math.isclose(e, A_ETA_STAR_BASE, rel_tol=1e-9)):
+            raise SystemExit(f"{phase}: {args.from_results} selects tau* = {t:g}, eta*_base = {e:g}, but the pinned "
+                             f"AT0 result is tau* = {A_TAU_STAR:g}, eta*_base = {A_ETA_STAR_BASE:g}; update "
+                             f"A_TAU_STAR / A_ETA_STAR_BASE or pass --tau / --eta-center")
+    return A_TAU_STAR, A_ETA_STAR_BASE
 
 
 def write(phase, cfgs, out_dir):
@@ -490,7 +503,7 @@ def main():
     ap.add_argument("phases", nargs="+")
     ap.add_argument("--out", default="slurm/configs/s3")
     ap.add_argument("--from", dest="from_results", default=None, help="collected parquet for follow-up phases")
-    ap.add_argument("--tau", type=float, default=None, help="A1 / AT1: tau* (overrides the AT0 choice)")
+    ap.add_argument("--tau", type=float, default=None, help="A1 / AT1: tau* (overrides the pinned A_TAU_STAR)")
     ap.add_argument("--eta-center", type=float, default=None, help="AT1: eta*_base (with --tau)")
     a = ap.parse_args()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

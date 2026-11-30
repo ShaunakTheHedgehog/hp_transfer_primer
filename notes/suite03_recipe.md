@@ -54,9 +54,9 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 | F2seeds | error bars (**deferred**, 2026-11-28: single seed for now) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | **F2sigma** | **Fig. 2 bottom row** | N = 256, L ∈ {2,4,8,16,32,64,128}, σ = 2^-10..2^-2 (9; σ sets the init std of embedding, hidden W and unembedding at m_N = 1), η = 2^-8 (Table 4), seed 0; 300M tokens = 1144 steps × 128 × 2048; warmup 114 steps; λ = 0; no clip; L = 2 run once; 171 runs (9 + 3 × 6 × 9) |
 | AT0 | τ_EMA tuning at the base (Ladder A, L = 2) | τ ∈ 0.01 × 10^{k/4}, k = 0..7 (0.01 .. 0.562), plus λ = 0 (9) × η = 2^-11..2^-4 (8); 72 runs; full detail §7a |
-| AT1 | does τ_EMA transfer with depth? | 5 τ centred on τ* (quarter-decade steps) × 3 schemes × L ∈ {16, 32}, at η*(L_base) from AT0; 30 runs (§7a) |
+| AT1 | does τ_EMA transfer with depth? | τ ∈ {0.056, 0.1, 0.178, 0.316, 0.562} (5 quarter-decade steps centred on τ* = 0.178) × 3 schemes × L ∈ {16, 32}, at η*(L_base) = 2^-7 from AT0; 30 runs (§7a) |
 | A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ = 0.1 at η = 2^-8 (full-run steps), clip 1.0 (§7a) |
-| **A1, A1x, A3, A3x** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ*, clip 1.0, seed 0. A1: fixed 8-point η grid 2^-11..2^-4 at L ≤ 64, τ* from AT0; A3: L = 128 at 3-4 η; A1x/A3x: grid-edge extensions (§7a) |
+| **A1, A1x, A3, A3x** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ* = 0.178 (AT0, 2026-11-30), clip 1.0, seed 0. A1: fixed 8-point η grid 2^-11..2^-4 at L ≤ 64; A3: L = 128 at 3-4 η; A1x/A3x: grid-edge extensions (§7a) |
 | A2 | extra seeds (**deferred**, 2026-11-29) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | B0-B3 | Ladder B (fixed N/L = 32) | base (64, 2), d_head 32, SP/µP/CompleteP, rungs (64,2)..(512,16) |
 
@@ -104,11 +104,14 @@ Speeds are the steady tokens/s measured in F2eta: L = 2/4/8/16/32 on MIG 145k/11
    - The exact τ doesn't matter over 10 steps (decay per step 1/(0.1 × 8335) ≈ 1.2e-3 at L = 2).
    - Pass criteria as in F2A0: CompleteP's final-layer update flat in L; SP/µP's growing; Desideratum 2 collapse for α ∈ {0.5, 1}.
 3. **A1: the Fig. 3 η sweep** (after AT0 and A0 pass; 128 runs: 8 at L = 2, then 3 schemes × 5 depths × 8).
-   - η ∈ {2^-11, ..., 2^-4} (fixed 8-point grid, the same as AT0's; user 2026-11-29, replacing the 7 points centred on η*(L_base)), τ = τ* for every run, L ∈ {2, 4, 8, 16, 32, 64}. `--tau` alone overrides AT0's τ* by hand.
+   - η ∈ {2^-11, ..., 2^-4} (fixed 8-point grid, the same as AT0's; user 2026-11-29, replacing the 7 points centred on η*(L_base)), **τ = τ* = 0.177828 for every run** (AT0 result, 2026-11-30), L ∈ {2, 4, 8, 16, 32, 64}.
+   - The value is pinned in `make_configs.py` (`A_TAU_STAR`, with `A_ETA_STAR_BASE = 2^-7`). With `--from AT0.parquet` the selection is re-run and config writing stops if it disagrees; `--tau` alone overrides by hand.
+   - λ = 1/(0.178 · η · steps): from 0.0092 (L = 64, η = 2^-4) to 2.35 (L = 2, η = 2^-11). Per-step decay ηλ = 1/(0.178 · steps) = 6.7e-4 at L = 2 and 1.1e-3 at L = 64.
    - The L = 2 row repeats AT0's 8 τ* configs exactly. That's deliberate: it measures run-to-run GPU noise on identical configs.
    - MIG ≈ 187 MIG-h; whole ≈ 123 A100-h.
 4. **AT1: does τ transfer?** (submitted right after A1, at lower priority; 30 runs, ≈ 59 MIG-h + 19 A100-h).
-   - 5 τ values centred on τ* (τ* × 10^{-2/4..2/4}) × 3 schemes × L ∈ {16, 32}, all at η*(L_base).
+   - 5 τ values centred on τ* (τ* × 10^{-2/4..2/4} = 0.056, 0.1, 0.178, 0.316, 0.562) × 3 schemes × L ∈ {16, 32}, all at η*(L_base) = 2^-7. L = 16 on MIG (15 runs), L = 32 on whole A100s (15 runs).
+   - The τ = 0.178 runs repeat A1's η = 2^-7 runs at L = 16 and 32 (6 configs, identical apart from the phase name): a second noise-floor check.
    - Read-out: τ*(scheme, L) against τ*(L = 2). A drift is reported as a finding, and nothing is re-tuned. For α = 0.5, the hidden weights' effective timescale is τ · (L/2)^{1/2} (primer §2.4).
 5. **A1x: grid edges.** If a (scheme, L) cell's best η is at the grid edge, add the next octave beyond it (`select_followups.py`).
 6. **A3: L = 128** (after A1 at L ≤ 64 is complete; ≈ 12 runs × 12.4 h ≈ 149 A100-h; one wave at throttle 12).
@@ -143,7 +146,7 @@ Speeds are the steady tokens/s measured in F2eta: L = 2/4/8/16/32 on MIG 145k/11
 2. `make_configs.py`:
    - an `A_HW` table (table above) with time limits;
    - phases AT0 and AT1, with τ in the run id;
-   - A1 taking τ* (and AT1 taking τ* and η*(L_base)) from the collected AT0 parquet (`--from`), with `--tau` / `--eta-center` as a manual override;
+   - A1 taking τ* (and AT1 taking τ* and η*(L_base)) from the collected AT0 parquet (`--from`), with `--tau` / `--eta-center` as a manual override (since 2026-11-30: pinned as `A_TAU_STAR` / `A_ETA_STAR_BASE`, and `--from` must reproduce them);
    - every Ladder A config carrying τ* explicitly (the RunConfig default is 0.1407).
 3. `select_followups.py`: A1x/A3 read A1's actual η grid and τ* from the results instead of the old fixed `ETA_GRID` (2^-11..2^-5).
 4. `slurm/submit_s3.sh`: whole-A100 throttle 12.
@@ -189,7 +192,7 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 
 - 2026-11-29: Fig. 3 (Ladder A) recipe, §7a. The decisions:
   - τ_EMA is tuned at the base model (AT0), its transfer is tested at L ∈ {16, 32} (AT1), and it is not re-tuned per scheme;
-  - the A1 η grid is centred on AT0's η*(L_base);
+  - the A1 η grid is centred on AT0's η*(L_base) (superseded the same day: fixed grid 2^-11..2^-4, see §7a);
   - clip at 1.0 without a separate clip test;
   - seed 0 only (A2 deferred);
   - L = 128 at 3-4 η per scheme;
@@ -221,6 +224,7 @@ python suites/s3_completep/plot_fig3.py <collected parquet files> --out <png>   
 | 2026-11-29 | **AT0** (τ tuning at L = 2: 8 τ (0.01..0.562, quarter decades) + λ = 0, × η = 2^-11..2^-4; 72 runs; Fig. 3 sizing: 0.546B tokens, B = 32, 8335 steps, clip 1.0) | 8775551 | 18644379 (MIG 1g.10gb, %14, 4:08 limit) | MIG | submitted. Pre-flight (strict, every field) on Della's own config file: passes; identical to the locally generated file; init 1.000σ per group, init loss 10.85. 143 tests pass; dual audit 2026-11-29 findings 1-7 fixed. |
 | 2026-11-29 | **A0** (Ladder A coordinate gate: L = 2..256 × 3 schemes × seeds 0-2, 10 steps, η = 2^-8, Eq. 46 B, clip 1.0, λ from τ = 0.1 with full-run steps; 72 runs) | 8775551 | 18644420 (gpu40, %12, 1:30 limit) | A100 40GB | submitted. Pre-flight passes on Della's config file. |
 | 2026-11-30 | **A0 result** | 8775551 | 18644420 | A100 40GB | PASSED: 72/72 exit 0 (L = 256 about 17 min each, L ≤ 32 under 1 min: 10 steps plus probes). Same picture as F2A0, with Eq. 46's B (32..352), clip 1.0 and λ from τ = 0.1: at step 10, SP/µP's ‖h_L^t − h_L^1‖ grows about 40x from L = 2 to 256, CompleteP's stays within about 3x, α = 0.5's shrinks; logits change flat (≈ 3.5) for all. L × per-block update (Desideratum 2): SP/µP 1.0 → 303, α = 0.5 1.01 → 1.33, CompleteP 1.01 → 0.70 (F2A0: 1.02 → 0.70). Laziness: CompleteP flat ≈ 0.3, α = 0.5 falls to 0.022 at L = 256, SP/µP rises to 0.84. Non-finite values are only the by-design ones (‖h^0 − h^1‖ at t = 0; train loss and grad norm at t = 10). Figures: results/della_collected/figs/A0_coord*.png. |
+| 2026-11-30 | **AT0 result** | 8775551 | 18644379 | MIG 1g.10gb | COMPLETED: 72/72 exit 0, 63-68 min each, 0 diverged, no requeues. **τ* = 0.178, η*(L_base) = 2^-7** (selection rule: best 4.0833 at τ = 0.316, η = 2^-7; τ ∈ {0.178, 0.316, 0.562} tie within 0.01 nats and the tie goes to the one closest to 0.1; τ = 0.1 is 0.010 behind). Interior on both axes, so no AT0x. Flat optimum: τ from 0.1 to 0.56 within 0.01 nats, consistent with the paper's 0.14 and Power Lines' ≈ 0.2. No weight decay: best 4.097 at 2^-7, 0.014 nats behind, so decay helps a little and the plan continues. Short τ (0.01-0.03) hurts a lot (up to +0.21 at the best η). Best η is 2^-7 (2^-6 within 0.001) for every τ ≥ 0.056; per η, the best τ drifts from 0.32 at small η to 0.1 at 2^-4 (Wang & Aitchison's η-independence holds only roughly). Clipping: ≤ 0.6% of steps near the optimum (η 2^-8..2^-6), but 90-99% at small η with strong decay. Noise scale B_simple (second half) at the optimum ≈ 22 sequences vs Eq. 46's B = 32: L = 2's batch sits near the critical batch. Figure: results/della_collected/figs/AT0_tau.png; data: results/della_collected/AT0.parquet. |
 
 ## 13. Limitations and later work
 - **One seed per point (F2eta and all main sweeps).** Every (scheme, L, η) point is a single run with seed 0, so there are no error bars and η* is the single lowest grid point. Neighbouring η values that differ by less than about 0.01 nats should be read as ties (e.g. CompleteP's −7/−8 zigzag in F2eta); conclusions rest only on shifts of a full grid step with a clear bowl on both sides. The high-η edge of the curves (2^-5, 2^-4) is visibly noisy. **Later:** average over more seeds (the deferred F2seeds / A2 phases: seeds 1, 2 at the best η per cell), after making the bootstrap in `plot_fig3.py` paired across η (audit 2026-11-28 item 2).
