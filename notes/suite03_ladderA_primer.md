@@ -199,7 +199,7 @@ I agree we should tune $\tau_\text{EMA}$ on our own data. FineWeb-Edu, our small
 - **At $L = L_\text{base} = 2$ the three schemes are the same network.** Every depth factor is $(L/2)^{\cdot} = 1$. So at the base there is only *one* $\tau_\text{EMA}$ to find.
 - **Tuning it separately per scheme at larger depths is tuning a hyperparameter at the big model.** That's exactly what HP transfer is meant to avoid, and it would hide part of what Fig. 3 is testing.
 
-The version I'd propose mirrors the η protocol: **tune at the base, then test whether it transfers.**
+The version I'd propose mirrors the η protocol: **tune at the base, then test whether it transfers.** (The grids below are the first proposal; the agreed ones are in Part 4, items 9-10, and recipe §7a.)
 
 1. **τ0 (tune at the base).** At $L = 2$, a small 2-D grid of $\tau_\text{EMA} \in \{0.035, 0.07, 0.14, 0.28, 0.56\}$ plus $\lambda = 0$, crossed with $\eta \in \{2^{-9}, 2^{-8}, 2^{-7}, 2^{-6}\}$: 24 runs.
    - This also checks Wang & Aitchison's claim that the best $\tau_\text{EMA}$ doesn't depend on $\eta$.
@@ -293,7 +293,7 @@ For each item: what's currently planned, my recommendation, and the question for
 
 13. **Evaluation.** As in F2: `eval_points = 10` marks every tenth of training, so 9 periodic evaluations on 1M tokens; the 10th mark is the last step, where the final evaluation on the whole 20M-token held-out split takes its place (corrected after the 2026-11-29 audit).
 
-14. **Budget and wall clock (rough).**
+14. **Budget and wall clock (rough; this was the first proposal, see Part 4 item 10 and recipe §7a for the agreed plan's ≈ 330 MIG-h + 300 A100-h and ≈ 37 h).**
 
 | phase | runs | GPU-hours | wall clock |
 |---|---|---|---|
@@ -321,7 +321,7 @@ For each item: what's currently planned, my recommendation, and the question for
    - τ0 is a τ × η grid at $L = 2$.
    - τ1 is a τ sweep per scheme at $L \in \{16, 32\}$, run at $\eta^*(L_\text{base})$.
    - All later phases use τ0's best τ. A drift found in τ1 is reported as a finding; we don't re-tune.
-3. **η grid (A1):** 7 values, one octave apart, centred on τ0's $\eta^*(L_\text{base})$ (3 below, 3 above). The edge rule is kept: if an optimum lands on the edge, add a point.
+3. **η grid (A1):** ~~7 values, one octave apart, centred on τ0's $\eta^*(L_\text{base})$~~ (superseded by item 10: the fixed grid $2^{-11}, \dots, 2^{-4}$). The edge rule is kept: if an optimum lands on the edge, add a point.
 4. **Clipping:** global norm 1.0 for every scheme. The fraction of clipped steps is logged.
 5. **Seeds:** seed 0 only, as in F2. A2 (seeds 1-2) is deferred with F2seeds (recipe §13). The paper states no seed count and shows no error bars.
 6. **$L = 128$ (A3):** per scheme, $\eta^*(L_\text{base})$ (the panel-4 point) plus a bracket $\{r-1, r, r+1\}$ around the η* extrapolated from the smaller depths. Overlaps are merged, so that's 3-4 η per scheme, about 10-12 runs. The edge rule applies.
@@ -331,7 +331,7 @@ For each item: what's currently planned, my recommendation, and the question for
    - The full recipe is in `notes/suite03_recipe.md` §7a.
 8. **AT0 η range widened** to 2^-10..2^-6 (5 values, so 30 runs, not 24; superseded by item 9). The best η at 20 TPP may sit lower than F2's 2^-7: the batch is smaller (32 vs 128) and there are more steps.
 9. **Revised grids, 2026-11-29 (your changes).**
-   - AT0's τ grid: quarter decades from 0.01 to 0.562 (8 values: 0.01, 0.0178, 0.0316, 0.0562, 0.1, 0.178, 0.316, 0.562) plus λ = 0, crossed with η from 2^-10 to 2^-5 (6 values). That's 54 runs, about 4.2 h at %14.
+   - AT0's τ grid: quarter decades from 0.01 to 0.562 (8 values: 0.01, 0.0178, 0.0316, 0.0562, 0.1, 0.178, 0.316, 0.562) plus λ = 0, crossed with η from 2^-10 to 2^-5 (6 values; η widened in item 10, so AT0 is 72 runs, about 6 h at %14).
    - A0 uses τ = 0.1 (a round value on the grid). Over 10 steps it makes no difference.
    - Ties in AT0 (within 0.01 nats) go to the τ closest to 0.1.
    - AT1 uses the 5 grid values centred on τ* (±2 quarter decades, a factor of about 3 each way).

@@ -449,7 +449,7 @@ Nothing is skipped. Steps 1 and 3 run on the Mac; everything else runs on Della.
 4. **Della setup** (manual mode): SSH connection, then one new folder `/scratch/gpfs/JWPILLOW/shaunak/hptp_primer/` (the lab's member folder is named `shaunak`, not the NetID) holding the repo clone, a Python venv, data, runs, results and every cache (`slurm/della_env.sh`); copy the TinyStories tokens for the smoke test; download llm.c's GPT-2-tokenized FineWeb-Edu shards (5.8 GB) and check them. Then the smoke test (step 2) on Della.
 5. **Della pilot** (plan 5.4): throughput and memory per depth, one forced requeue/resume, grad-clip comparison part 2 (Ladder A settings), and the clipping decision for Fig. 3.
 6. **Fig. 2 ladder (F2):** F2A0 gate → F2-η (seed 0) → F2-seeds → look at the results together → F2-σ.
-7. **Ladder A (Fig. 3):** A0 gate → A1 → A2 → A3.
+7. **Ladder A (Fig. 3):** AT0 (τ tuning) + A0 gate → A1 + AT1 → A3 (A2 seeds deferred; §6.3, recipe §7a).
 8. **Ladder B.**
 
 ### 6.1 Ladder F2: Fig. 2 replica ($N = 256$, 300M tokens, $B = 128$, 1144 steps, $\lambda = 0$)
