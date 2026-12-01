@@ -598,6 +598,11 @@ Here width and depth grow together ($m_N = m_L$), so all three schemes differ (�
 
 Each doubling of $N$ and $L$ multiplies non-embedding params by 8 and FLOPs by about 64 at 20 TPP, which is why the ladder stops near 100M params.
 
+**Ladder B discussion (2026-12-01, not yet decided in full).**
+- **Token budget: 20 TPP, like the paper** (user's choice). A fixed-token version (like Fig. 2) was considered and set aside. Known side effect: with the GPT-2 vocabulary the small rungs are embedding-dominated (98% of params at (64, 2), 51% at (512, 16)), so tokens per non-embedding parameter fall from about 1300 to 40 along the ladder.
+- **Bigger models wanted.** The paper's Ladder-B-like runs reach $P_\text{non-emb}$ of 50M, 300M and 1.5B. The user wants "hero" runs up to about 300M non-embedding params (around (768, 24) or (1024, 32) at $N/L = 32$). These need costing at 20 TPP before deciding (FLOPs grow about 64× per doubling of both $N$ and $L$).
+- **Open items before code:** (1) wire $\tau$ for B phases (they currently fall back to RunConfig's default 0.1407; plan: reuse $\tau^* = 0.178$, which AT1 showed transfers across depth at $N = 256$); (2) widen the $\eta$ grid for SP, whose $\eta^*$ should fall roughly as $1/N$ (about 3 octaves over $N$ 64→512): $2^{-12}..2^{-4}$ plus the edge rule; (3) measure throughput and micro-batch per rung (an mbprobe-style run) instead of the old estimated-hours GPU rule; (4) B0 gate in RMS units, plotted against width as well as depth; (5) optional $\alpha = 1/2$ as a fourth scheme (about +33% runs); (6) clip 1.0 and Eq. 46 batch as in Ladder A; seeds deferred.
+
 ### 6.5 Checkpoints and storage (decided 2026-11-27)
 
 The paper says nothing about checkpoints. Every run keeps a rolling resume checkpoint (full state, overwritten every 30 min, deleted when the run finishes). Beyond that:
