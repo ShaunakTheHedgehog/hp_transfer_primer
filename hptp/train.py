@@ -467,6 +467,23 @@ def noise_estimates(s_b: float, s_B: float, b: int, B: int):
     return G2, tr, (tr / G2 if ok else float("nan"))
 
 
+def noise_bcrit(bsimple_tenths, B: float) -> tuple[float, int]:
+    """Critical-batch estimate for a whole run from its per-tenth B_simple (analysis only; recipe Sec. 12, A1 batch
+    check). McCandlish et al. 2018: at batch B, each unit of progress costs dS = dS_min (1 + B_noise / B) steps and
+    dE_min = B_noise dS_min examples at the minimum, so B_crit = E_min / S_min = sum B_noise dS_min / sum dS_min. Every
+    tenth has the same number of steps, so its share of S_min is proportional to w = 1 / (1 + B_simple / B), and
+        B_crit ~ sum_k w_k B_simple_k / sum_k w_k.
+    Tenths whose B_simple is not finite (the estimate failed there: |G|^2 or tr(Sigma) came out <= 0) are dropped.
+    Returns (estimate, number of tenths dropped); NaN if none is left. Uses B_simple as the noise scale (the
+    paper's B_noise needs the Hessian) and a single seed, so it is a rough proxy."""
+    v = np.asarray(bsimple_tenths, dtype=float)
+    ok = np.isfinite(v) & (v > 0)
+    if not ok.any():
+        return float("nan"), int((~ok).sum())
+    w = 1.0 / (1.0 + v[ok] / B)
+    return float(np.sum(w * v[ok]) / np.sum(w)), int((~ok).sum())
+
+
 def noise_summary(curves: list, n_steps: int, B: int, b: int | None, diverged: bool = False) -> dict:
     """Noise-scale columns for the result row. Window means are combined step-weighted before the ratio is taken
     (ratio of means, as McCandlish recommends). `_late` = second half of training; `_f10` .. `_f100` = each tenth."""

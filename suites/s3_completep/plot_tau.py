@@ -8,9 +8,11 @@ at0    heat map of final val loss over (log10 tau, log2 eta), with the no-weight
        the chosen (tau*, eta*_base) (same rule as make_configs.select_tau_eta), and a side panel shows the best loss
        over eta for each tau.
 at1    val loss vs tau at eta*_base, one panel per depth (L = 2 from AT0, then 16, 32), one line per scheme.
-noise  left: B_simple (second half of training, in sequences) vs depth at each scheme's best eta, with Eq. 46's B;
-       middle: B_simple over training (each tenth) per depth, CompleteP at eta*_base; right: fraction of clipped steps
-       vs depth at eta*_base.
+noise  left: critical-batch estimate vs depth at eta*_base, per scheme (hptp.train.noise_bcrit: per-tenth B_simple
+       weighted by each tenth's share of the minimum step count, as in the recipe's A1 batch check), with Eq. 46's B;
+       an open marker means at least one tenth's estimate failed (|G|^2 or tr Sigma <= 0) and was dropped;
+       middle: B_simple over training (each tenth) per depth, CompleteP at eta*_base (gaps = failed tenths);
+       right: fraction of clipped steps vs depth at eta*_base.
 """
 from __future__ import annotations
 
@@ -75,7 +77,7 @@ def plot_at0(paths, out):
             v = img[i, j]
             lab = "–" if np.isnan(v) else ("div" if not np.isfinite(v) else f"{v:.3f}")   # – = not run
             ax.text(j, i, lab, ha="center", va="center", fontsize=6.5,
-                    color="white" if (np.isfinite(v) and v < (vmin + vmax) / 2) else INK)
+                    color=INK if (np.isfinite(v) and v < (vmin + vmax) / 2) else "white")   # viridis_r: low = light
     ax.set_xticks(range(len(etas)), [f"{e:g}" for e in etas])
     ax.set_yticks([i for i, t in enumerate(rows) if t is not None],
                   [("no WD" if t == 0 else f"{t:.3g}") for t in rows if t is not None])
@@ -86,7 +88,7 @@ def plot_at0(paths, out):
         tau_s, eta_s = mc.select_tau_eta(df, verbose=True)
         i = min(range(len(taus)), key=lambda k: abs(math.log10(taus[k] / tau_s)))
         j = etas.index(round(math.log2(eta_s), 3))
-        ax.plot([j], [i], marker="*", ms=16, color="#f0c419", mec=INK, mew=0.8)
+        ax.plot([j + 0.36], [i + 0.3], marker="*", ms=9, color="#f0c419", mec=INK, mew=0.7)   # corner: keeps the number readable
         ttl = f"AT0 (L = 2): τ* = {tau_s:.3g}, η*_base = 2^{math.log2(eta_s):g}"
     except SystemExit as e:
         ttl = f"AT0 (L = 2): {e}"
@@ -143,17 +145,23 @@ def plot_noise(paths, out):
     df = pd.concat([rest] + [base.assign(scheme=s) for s in mc.A_SCHEMES], ignore_index=True)
     depths = sorted(df.L.unique())
     fig, axes = plt.subplots(1, 3, figsize=(11.5, 3.5))
+    from hptp.train import noise_bcrit
+    tenths = [f"noise_Bsimple_f{10 * k}" for k in range(1, 11)]
     ax = axes[0]
     for s in mc.A_SCHEMES:
         pts = []
         for L in depths:
-            c = df[(df.scheme == s) & (df.L == L)]
-            if c.empty or "noise_Bsimple_late" not in c:
+            c = df[(df.scheme == s) & (df.L == L) & np.isclose(df.lg, eta_b)]
+            if c.empty or tenths[0] not in c:
                 continue
-            best = c.loc[c.v.idxmin()]
-            pts.append((L, best.noise_Bsimple_late))
+            r = c.iloc[0]
+            est, dropped = noise_bcrit(r[tenths].values.astype(float), run_size(256, L)["batch_size"])
+            pts.append((L, est, dropped))
         if pts:
-            ax.plot(*zip(*pts), color=CAT[s], marker="o", ms=4, label=LABEL[s].split(" (")[0])
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], color=CAT[s], lw=1.2, label=LABEL[s].split(" (")[0])
+            for L, e, k in pts:
+                ax.plot([L], [e], marker="o", ms=5, color=CAT[s], mfc=CAT[s] if k == 0 else BG, mew=1.3,
+                        zorder=3 if k else 2)
     ax.plot(depths, [run_size(256, L)["batch_size"] for L in depths], color=INK, ls="--", lw=1.2,
             label="Eq. 46 batch B")
     ax.set_xscale("log", base=2)
@@ -161,7 +169,7 @@ def plot_noise(paths, out):
     ax.set_xticks(depths, [str(L) for L in depths])
     ax.set_xlabel("depth L")
     ax.set_ylabel("sequences (of 2048 tokens)")
-    ax.set_title("B_simple, 2nd half of training (own best η)", color=INK, fontsize=9)
+    ax.set_title(f"critical batch estimate (η = 2^{eta_b:g}; open = a tenth dropped)", color=INK, fontsize=9)
     ax.legend(fontsize=7)
     ax = axes[1]
     cols = RAMP[-len(depths):] if len(depths) <= len(RAMP) else RAMP

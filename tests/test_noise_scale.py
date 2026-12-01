@@ -101,3 +101,35 @@ def test_noise_window_survives_requeue(tmp_path, tiny_data, monkeypatch):
     assert list(c1.noise_n) == list(c2.noise_n)
     assert np.allclose(c1.noise_sb, c2.noise_sb, rtol=1e-10)
     assert res["noise_Bsimple_late"] == pytest.approx(full["noise_Bsimple_late"], rel=1e-10)
+
+
+def test_bcrit_is_the_progress_weighted_mean():
+    """noise_bcrit = E_min / S_min with each tenth's S_min share = 1 / (1 + B_simple / B) (equal steps per tenth)."""
+    B = 32.0
+    assert tr.noise_bcrit([20.0] * 10, B) == (pytest.approx(20.0), 0)     # constant noise scale -> itself
+    v = np.array([4.0, 10, 12, 15, 20, 25, 30, 40, 60, 120])
+    # brute force: integrate dS = dS_min (1 + v/B) over equal step slices -> dS_min = dS / (1 + v/B)
+    dS_min = 1.0 / (1.0 + v / B)
+    want = np.sum(v * dS_min) / np.sum(dS_min)
+    got, dropped = tr.noise_bcrit(v, B)
+    assert got == pytest.approx(want) and dropped == 0
+    assert abs(got - v.mean()) > 1.0                                       # differs from a plain average
+    w = v.copy(); w[8] = np.nan; w[3] = -1.0                               # failed tenths are dropped and counted
+    got2, dropped2 = tr.noise_bcrit(w, B)
+    keep = np.array([0, 1, 2, 4, 5, 6, 7, 9])
+    assert dropped2 == 2 and got2 == pytest.approx(np.sum(v[keep] * dS_min[keep]) / np.sum(dS_min[keep]))
+    assert math.isnan(tr.noise_bcrit([np.nan] * 10, B)[0])
+
+
+def test_bcrit_reproduces_the_run_log_batch_check():
+    import os
+    p = os.path.join(os.path.dirname(__file__), "..", "results", "della_collected", "A1.parquet")
+    if not os.path.exists(p):
+        pytest.skip("collected A1 results not present")
+    d = pd.read_parquet(p)
+    cols = [f"noise_Bsimple_f{10 * k}" for k in range(1, 11)]
+    got = []
+    for L in (2, 4, 8, 16, 32, 64):
+        c = d[(d.L == L) & np.isclose(d.eta, 2.0 ** -7) & ((d.scheme == "completep") | (L == 2))].iloc[0]
+        got.append(round(tr.noise_bcrit(c[cols].values.astype(float), c.micro * c.accum)[0]))
+    assert got == [15, 21, 28, 43, 54, 69]                                 # recipe Sec. 12, A1 row

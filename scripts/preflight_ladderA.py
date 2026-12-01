@@ -2,6 +2,7 @@
 
     python scripts/preflight_ladderA.py slurm/configs/s3 AT0 A0
     python scripts/preflight_ladderA.py slurm/configs/s3 A1 AT1 --tau 0.177828 --eta-center 0.0078125 --init
+    python scripts/preflight_ladderA.py slurm/configs/s3 A3 --tau 0.177828 --eta-center 0.0078125 --a1 <A1.parquet>
 
 Every expected value below is written out here, independently of make_configs.py and of RunConfig's defaults, and
 EVERY field of every config is compared (a field this script does not know about fails). Per config:
@@ -13,7 +14,9 @@ EVERY field of every config is compared (a field this script does not know about
     run's steps, gradient checkpointing for L >= 64.
 Per phase: the exact set of runs (grid, schemes, depths, seeds, count), one tau where there must be one (equal to
 --tau when given; AT1's eta equal to --eta-center when given), unique run ids. With --init: at every depth present, init std per group = sigma and identical
-initial weights across schemes. Exits non-zero at the first failed check (audit 2026-11-29, finding 1).
+initial weights across schemes. A3: every eta is an integer power of 2 and each scheme carries eta*_base (--eta-center);
+with --a1 the whole per-scheme eta set is recomputed from the collected A1 results by expected_a3 below (its own
+code, exact rational arithmetic for the straight-line fit). Exits non-zero at the first failed check (audit 2026-11-29, finding 1).
 """
 from __future__ import annotations
 
@@ -126,7 +129,56 @@ def _on_grid(x, grid):
     return any(close(x, g, 1e-9) for g in grid)
 
 
-def check_phase(ph, rows, tau_expect, eta_expect=None):
+def expected_a3(a1_path) -> dict:
+    """The A3 log2-eta set per scheme, recomputed from the collected A1 results (rule agreed 2026-12-01, recipe Sec.
+    7a.6), independently of select_followups.py:
+      eta*(L) = grid argmin of the mean final val loss (diverged = +inf); eta*_base from the shared L = 2 row;
+      p  = least-squares line of log2 eta*(L) on log2 L over L = 8..64, at L = 128 (exact, with Fractions);
+           p a half-integer h + 1/2 -> {h-1, h, h+1, h+2}; else r = nearest integer -> {r-1, r, r+1};
+      pv = the same line through the parabola vertices (best point and its two neighbours) -> n = nearest integer,
+           add {n-1, n, n+1};  then add eta*_base."""
+    from fractions import Fraction
+    import numpy as np
+    import pandas as pd
+    df = pd.read_parquet(a1_path)
+    if "kind" in df:
+        df = df[df.kind.fillna("train") == "train"]
+    df = df.assign(e=np.round(np.log2(df.eta)).astype(int), v=np.where(df.diverged, np.inf, df.val_loss))
+
+    def curve(sub):
+        g = sub.groupby("e").v.mean().sort_index()
+        return list(g.index), list(g.values)
+
+    def argmin_and_vertex(sub):
+        x, y = curve(sub)
+        i = min(range(len(y)), key=lambda k: y[k])
+        if 0 < i < len(x) - 1 and x[i + 1] - x[i] == 1 and x[i] - x[i - 1] == 1 and all(map(math.isfinite, y[i - 1:i + 2])):
+            c = y[i - 1] - 2 * y[i] + y[i + 1]
+            return x[i], (x[i] + 0.5 * (y[i - 1] - y[i + 1]) / c) if c > 0 else float(x[i])
+        return x[i], float(x[i])
+
+    base = argmin_and_vertex(df[df.L == 2])[0]
+    out = {}
+    for s in sorted(set(df[df.L >= 8].scheme)):
+        pts = [(int(math.log2(L)),) + argmin_and_vertex(df[(df.scheme == s) & (df.L == L)]) for L in (8, 16, 32, 64)]
+        xs = [Fraction(p[0]) for p in pts]
+        xm = sum(xs) / 4
+        sxx = sum((x - xm) ** 2 for x in xs)
+
+        def at7(ys):
+            ym = sum(ys) / 4
+            return ym + sum((x - xm) * (y - ym) for x, y in zip(xs, ys)) / sxx * (7 - xm)
+
+        p = at7([Fraction(q[1]) for q in pts])
+        pv = float(at7([Fraction(q[2]) for q in pts]))
+        h = math.floor(p)
+        etas = {h - 1, h, h + 1, h + 2} if p - h == Fraction(1, 2) else {round(p) - 1, round(p), round(p) + 1}
+        n = math.floor(pv + 0.5)
+        out[s] = sorted(etas | {n - 1, n, n + 1, base})
+    return out
+
+
+def check_phase(ph, rows, tau_expect, eta_expect=None, a3_expect=None):
     ids = [d["run_id"] for d in rows]
     check(len(ids) == len(set(ids)), f"{ph}: duplicate run ids")
     if ph == "A0":
@@ -170,6 +222,14 @@ def check_phase(ph, rows, tau_expect, eta_expect=None):
             check({r.L for r in runs} == {128}, f"{ph}: depth")
             per = {s: sum(r.scheme == s for r in runs) for s in SCHEMES}
             check(ph == "A3x" or all(3 <= n <= 4 for n in per.values()), f"A3: runs per scheme {per}")
+            check(all(close(math.log2(r.eta), round(math.log2(r.eta)), 1e-12) for r in runs),
+                  f"{ph}: eta off the octave lattice {sorted({math.log2(r.eta) for r in runs})}")
+            got = {s: sorted(round(math.log2(r.eta)) for r in runs if r.scheme == s) for s in SCHEMES}
+            if ph == "A3" and eta_expect is not None:
+                e0 = round(math.log2(eta_expect))
+                check(all(e0 in v for v in got.values()), f"A3: eta*_base 2^{e0} missing for a scheme: {got}")
+            if ph == "A3" and a3_expect is not None:
+                check(got == a3_expect, f"A3: eta set {got} != recomputed from A1 {a3_expect}")
         if ph == "AT0x":
             check({r.L for r in runs} == {2}, "AT0x: depth")
     lams = [l for _, l in rs if l > 0]
@@ -214,11 +274,15 @@ def main(argv=None):
     ap.add_argument("--tau", type=float, default=None, help="tau* the A1/A3/AT1 configs must carry (from AT0)")
     ap.add_argument("--eta-center", type=float, default=None, help="eta*_base the AT1 configs must carry (from AT0)")
     ap.add_argument("--init", action="store_true", help="also build models (a few seconds per depth)")
+    ap.add_argument("--a1", default=None, help="collected A1 parquet: recompute and check A3's eta set")
     a = ap.parse_args(argv)
+    a3_expect = expected_a3(a.a1) if a.a1 else None
+    if a3_expect:
+        print(f"A3 eta sets recomputed from {a.a1}: {a3_expect}")
     for ph in a.phases:
         rows = load(a.cfg_dir, ph)
         check(rows, f"{ph}: no configs in {a.cfg_dir}")
-        print(f"{ph}: OK, {check_phase(ph, rows, a.tau, a.eta_center)}")
+        print(f"{ph}: OK, {check_phase(ph, rows, a.tau, a.eta_center, a3_expect)}")
         if a.init and any(d.get("kind") == "train" for d in rows):
             check_init(rows)
     print("pre-flight passed")

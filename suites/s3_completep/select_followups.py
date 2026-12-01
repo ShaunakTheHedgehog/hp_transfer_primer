@@ -3,8 +3,11 @@
 Rules (plan Sec. 3):
   A1x / B1x  if a (scheme, size)'s best eta sits on the edge of the grid, add the next grid point beyond it.
   A2 / B2    seeds 1 and 2 at the best eta and its two neighbours, for every (scheme, size) in the sweep.
-  A3         L = 128: eta*(L_base) (needed for Fig. 3 panel 4) plus a bracket {r-1, r, r+1} around the eta*
-             extrapolated from a linear fit of log2 eta*(L) vs log2 L over L in {8, 16, 32, 64}; seed 0.
+  A3         L = 128: eta*(L_base) (needed for Fig. 3 panel 4) plus a bracket around the eta* extrapolated from
+             a linear fit of log2 eta*(L) vs log2 L over L in {8, 16, 32, 64}; seed 0. See a3_etas for the rule
+             (decided 2026-12-01): {r-1, r, r+1} for the rounded prediction r, the four nearest grid points when the
+             prediction is a half-integer, and the octave neighbours of the parabola-vertex prediction's nearest
+             grid point.
   A3x        from A3: for each scheme, add any missing octave neighbour of its best point at L = 128.
   Ladder A follow-ups inherit tau_EMA from the sweep they are chosen from (it must be a single value there), and
   write it explicitly into every config.
@@ -30,6 +33,51 @@ def _best(df_cell: pd.DataFrame):
 def best_grid(x, y, i):
     """eta* = the best grid point (no fitting; decided 2026-11-28)."""
     return float(x[i])
+
+
+def vertex(x, y, i) -> float:
+    """log2 eta at the vertex of the parabola through the best grid point and its two neighbours (a sub-grid
+    estimate of eta*); the grid point itself when it sits on an edge, a neighbour is not finite, or the three points
+    are not convex. Used only to widen the A3 bracket, never as the reported eta*."""
+    if i == 0 or i == len(x) - 1 or not np.all(np.isfinite(y[i - 1:i + 2])):
+        return float(x[i])
+    h = x[i + 1] - x[i]
+    if not np.isclose(x[i] - x[i - 1], h):
+        return float(x[i])
+    ym, y0, yp = y[i - 1], y[i], y[i + 1]
+    curv = ym - 2 * y0 + yp
+    if curv <= 0:
+        return float(x[i])
+    return float(x[i] + 0.5 * h * (ym - yp) / curv)
+
+
+def _line_at(pts, x_target) -> float:
+    a, b = np.polyfit([p[0] for p in pts], [p[1] for p in pts], 1)
+    return float(a * x_target + b)
+
+
+def a3_etas(pred: float, pred_vertex: float | None, base: float, tol: float = 1e-9) -> list[float]:
+    """The A3 / B3 log2-eta set for one scheme (decided with the user 2026-12-01).
+
+    pred         straight-line extrapolation of the grid eta*(L) to the target depth.
+    pred_vertex  the same extrapolation of the parabola-vertex eta*(L) (or None to skip this part).
+    base         log2 eta*(L_base), always run (Fig. 3 panel 4).
+    Rules:  (1) pred within tol of a half-integer h + 0.5 -> the four nearest grid points h-1, h, h+1, h+2;
+                otherwise r = nearest integer and {r-1, r, r+1}.
+            (2) n = grid point nearest pred_vertex; add n-1, n, n+1 (so the likely best point has a neighbour on
+                each side and A3x is less likely to need a second round).
+            (3) add base."""
+    h = math.floor(pred)
+    if abs(pred - (h + 0.5)) <= tol:
+        etas = {h - 1.0, float(h), h + 1.0, h + 2.0}
+    else:
+        r = math.floor(pred + 0.5)
+        etas = {r - 1.0, float(r), r + 1.0}
+    if pred_vertex is not None:
+        n = math.floor(pred_vertex + 0.5)
+        etas |= {n - 1.0, float(n), n + 1.0}
+    etas.add(float(base))
+    return sorted(etas)
 
 
 def _key(k) -> tuple:
@@ -151,7 +199,7 @@ def followups(phase, results_path, train_cfg, *, A_KW, B_KW, A_N, B_RUNGS, ETA_G
         eta_base_star = float(xb[ib])
         target = (A_N, 128) if ladder == "A" else B_RUNGS[-1]
         for s in sorted({k[0] for k in cells}):
-            pts = []
+            pts, vpts = [], []
             for k, g in cells.items():
                 if k[0] != s:
                     continue
@@ -159,12 +207,15 @@ def followups(phase, results_path, train_cfg, *, A_KW, B_KW, A_N, B_RUNGS, ETA_G
                 if L >= 8:
                     x, y, i = _best(g)
                     pts.append((math.log2(L), best_grid(x, y, i)))
+                    vpts.append((math.log2(L), vertex(x, y, i)))
             if len(pts) >= 2:
-                a, b = np.polyfit([p[0] for p in pts], [p[1] for p in pts], 1)
-                r = round(a * math.log2(target[1]) + b)
+                xt = math.log2(target[1])
+                pred, pred_v = _line_at(pts, xt), _line_at(vpts, xt)
             else:
-                r = round(eta_base_star)
-            etas = sorted({eta_base_star, r - 1.0, float(r), r + 1.0})
+                pred, pred_v = eta_base_star, None
+            etas = a3_etas(pred, pred_v, eta_base_star)
+            print(f"[{phase}] {s}: line {pred:+.3f}, vertex line "
+                  f"{'-' if pred_v is None else f'{pred_v:+.3f}'} -> log2 eta {etas}")
             for e in etas:
                 out.append(train_cfg(phase, s, target[0], target[1], 2.0 ** e, 0, **kw))
         return out

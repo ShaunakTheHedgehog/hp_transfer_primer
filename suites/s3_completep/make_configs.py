@@ -30,7 +30,8 @@ Phases (order of work: notes/suite03_completep.md Sec. 6.0)
                             tau* = A_TAU_STAR = 0.178 (AT0, 2026-11-30; --from AT0.parquet re-checks it)
   AT1                       tau transfer: 5 tau centred on tau* x 3 schemes x L in {16, 32}, at eta*_base = 2^-7
   A1x     --from A1         grid-edge extension (one octave beyond)
-  A3      --from A1         L = 128: eta*_base plus {r-1, r, r+1} around the eta* extrapolated from L = 8..64
+  A3      --from A1         L = 128: eta*_base plus a bracket around the eta* extrapolated from L = 8..64
+                            (select_followups.a3_etas: 12 runs on the A1 data, 2026-12-01)
   A3x     --from A3         missing neighbour of A3's best point
   A2                        seeds 1-2 (deferred)
   B1 (+ B2, B3, B1x)        fixed N/L = 32 ladder
@@ -80,7 +81,9 @@ AT1_DEPTHS = (16, 32)
 # With --from AT0.parquet the selection is re-run and must agree with these; --tau / --eta-center override by hand.
 A_TAU_STAR = 0.177828          # = 0.01 * 10^(5/4); tied with 0.316 and 0.562 within 0.01 nats, the tie goes toward 0.1
 A_ETA_STAR_BASE = 2.0 ** -7
-A_TAU_PHASES = ("AT0", "AT0x", "A1", "AT1", "A1x", "A2", "A3", "A3x")
+# Ladder A infrastructure tests run before tau_EMA was tuned (2026-11-28); they keep RunConfig's default tau and their
+# original run ids. Every other Ladder A train config must carry tau_ema explicitly (audit 2026-12-01, finding 4).
+A_TAU_EXEMPT = ("requeue", "requeue2", "clip")
 
 # Ladder A hardware (notes/suite03_recipe.md Sec. 7a): L -> (GPU class, micro-batch, grad checkpointing, tokens/s).
 # Speeds from F2eta's measured steady rates (MIG 1g.10gb: L = 2..16; whole A100 40GB: L = 32 at micro 16 in
@@ -154,7 +157,7 @@ def train_cfg(phase, scheme, N, L, eta, seed, *, ladder, d_head, n_base, l_base,
         cls = over.pop("gpu_class", None) or gpu_class(est, L)
         micro = MICRO.get(cls, 4) if not (cls == "gpu40" and L >= 64) else 4
         ckpt = bool(L >= 128)
-    if ladder == "A" and phase in A_TAU_PHASES and "tau_ema" not in over:
+    if ladder == "A" and phase not in A_TAU_EXEMPT and "tau_ema" not in over:
         raise ValueError(f"{phase}: Ladder A configs must carry tau_ema explicitly (RunConfig's default is 0.1407)")
     rid = run_id(phase, scheme, N, L, eta, seed, clip, sigma=over.get("sigma"))
     if ladder == "A" and "tau_ema" in over:
@@ -253,7 +256,10 @@ def _select(df, path, verbose):
         raise SystemExit(f"no weight decay ({best[0.0][0]:.4f}) beats every tau ({vmin:.4f}) by more than "
                          f"{NOWD_MARGIN}: stop and discuss before A1")
     tied = [tk for tk, b in taus.items() if b[0] <= vmin + TAU_TIE_NATS]
-    tau = min(tied, key=lambda tk: (abs(m.log10(tk / TAU_TIE_TARGET)), taus[tk][0]))
+    # closest to 0.1 in log; two values equally far (e.g. 0.0562 and 0.178, a quarter decade either side) differ
+    # only by 6-digit rounding, so the distance is rounded first and such a tie goes to the lower loss (audit
+    # 2026-12-01, finding 5)
+    tau = min(tied, key=lambda tk: (round(abs(m.log10(tk / TAU_TIE_TARGET)), 4), taus[tk][0]))
     eta = 2.0 ** taus[tau][1]
     if verbose:
         print(f"[AT0] tau* = {tau:g} (tied within {TAU_TIE_NATS}: {sorted(tied)}), eta*_base = 2^{taus[tau][1]:g}, "
@@ -460,6 +466,9 @@ def _tau_eta(args, phase, need_eta=True):
     values, so a stale constant or a changed AT0 file stops config writing instead of passing silently."""
     tau, eta = getattr(args, "tau", None), getattr(args, "eta_center", None)
     if tau is not None and (eta is not None or not need_eta):
+        if getattr(args, "from_results", None):
+            print(f"[{phase}] warning: --tau given, so --from {args.from_results} is not re-checked against the "
+                  f"pinned AT0 result", file=sys.stderr)
         return float(tau), (float(eta) if eta is not None else None)
     if tau is not None or eta is not None:
         raise SystemExit("--tau and --eta-center go together for this phase")

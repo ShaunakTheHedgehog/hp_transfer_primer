@@ -14,7 +14,7 @@ When you train a big model you can't afford to tune its learning rate on the big
 
 The paper I'm replicating is Dey et al. 2025, *Don't be lazy: CompleteP enables compute-efficient deep transformers*. Its claim is simple to state. Scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still the best learning rate at 128 layers. The common alternatives, no depth scaling at all or a $1/\sqrt L$ branch multiplier, don't manage that.
 
-I reproduced the paper's Fig. 2 (transfer at a fixed 300M tokens) and its coordinate checks. Fig. 3 (transfer at 20 tokens per parameter) is running now. Everything is at width 256, from 2 to 128 layers, on FineWeb-Edu instead of the paper's SlimPajama.
+I reproduced the paper's Fig. 2 (transfer at a fixed 300M tokens) and its coordinate checks. Fig. 3 (transfer at 20 tokens per parameter) is partly done: 2 to 64 layers are in, and 128 layers is next. Everything is at width 256, from 2 to 128 layers, on FineWeb-Edu instead of the paper's SlimPajama.
 
 <!-- TODO(Shaunak): a sentence or two on why you care about this (scaling work, the theory side). -->
 
@@ -185,15 +185,15 @@ Before the main sweep, I tuned $\tau$ at the 2-layer base model:
 
 ![Validation loss over $\tau$ and $\eta$ at $L = 2$ (Fig. 3 settings: 546M tokens, batch 32, gradient clipping at 1.0).](figs/AT0_tau.png){#fig-tau}
 
-The optimum is flat: any $\tau$ from 0.1 to 0.56 is within 0.01 nats of the best. I picked $\tau = 0.178$ (the paper used 0.14). Weight decay only helps a little here; no decay is 0.014 nats behind. Very short memories ($\tau \le 0.03$) hurt a lot. The best learning rate is $2^{-7}$ for every reasonable $\tau$.
+The optimum is flat: any $\tau$ from 0.18 to 0.56 is within 0.01 nats of the best, and 0.1 is just outside. I picked $\tau = 0.178$ (the paper used 0.14). Weight decay only helps a little here; no decay is 0.014 nats behind. Very short memories ($\tau \le 0.03$) hurt a lot. The best learning rate is $2^{-7}$ for every reasonable $\tau$ but one: at $\tau = 0.1$, $2^{-6}$ wins by 0.0001 nats, which is a tie.
 
-What's running on Della now, all at $\tau = 0.178$ unless stated:
+What I ran next on Della, all at $\tau = 0.178$ unless stated:
 
 - **The main sweep:** 2 to 64 layers, 8 learning rates, 3 schemes (128 runs).
 - **Does $\tau$ transfer?** Five values of $\tau$ from 0.056 to 0.56, at 16 and 32 layers, for each scheme, at the best 2-layer learning rate ($2^{-7}$). If the best $\tau$ moves with depth for some scheme, that's a finding to report, not something to re-tune.
-- **Next, 128 layers:** only 3 to 4 learning rates per scheme: the 2-layer optimum, plus three points around the optimum extrapolated from each scheme's trend over 8 to 64 layers. A full 8-point sweep at 128 layers would cost about 300 A100-hours on its own.
+- **Next, 128 layers:** only 4 learning rates per scheme: the 2-layer optimum, plus points around the optimum extrapolated from each scheme's trend over 8 to 64 layers. A full 8-point sweep at 128 layers would cost about 300 A100-hours on its own.
 
-The coordinate check at these settings already passes, with the same picture as above. Every run also logs the gradient noise scale (McCandlish et al. 2018), a measured proxy for the critical batch size. That will show whether the paper's batch rule, fitted on SlimPajama, also suits FineWeb-Edu. At 2 layers it does: the measured noise scale averages about 15 sequences over training, a bit under the batch of 32.
+The coordinate check at these settings already passes, with the same picture as above. Every run also logs the gradient noise scale (McCandlish et al. 2018), a rough proxy for the critical batch size. That will show whether the paper's batch rule, fitted on SlimPajama, also suits FineWeb-Edu. At 2 layers it looks reasonable: weighted over training, the noise scale comes to about 15 sequences, about half the batch of 32.
 
 <!-- TODO: Fig. 3 four panels and the eta*-vs-L plot go here once A1 and A3 are collected. -->
 

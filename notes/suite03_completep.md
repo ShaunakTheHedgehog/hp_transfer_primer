@@ -363,8 +363,8 @@ Two rows of four panels. **Top:** validation loss vs $\eta$, one curve per depth
 | Bottom row | $\eta = 2^{-8}$ (Table 4 "2E-08"); $\sigma$ grid read off the figure: $2^{-10},\dots,2^{-2}$, one octave apart (9 points) | same |
 | What $\sigma$ sets | $\sigma_\text{base}$ in Table 1: embedding, every hidden weight (variance $\sigma^2/m_N$, here $m_N=1$) and the unembedding | same |
 | y-axis | SlimPajama validation loss | FineWeb-Edu validation loss on the fixed 20M-token split |
-| Seeds | not stated | seed 0 on both full grids; seeds 1-2 at the 3 best $\eta$ per (scheme, $L$) |
-| Right panels | $\eta^*(L_\text{base}=2) = 2^{-8}$; $\sigma^*(2)\approx 2^{-6}$ by eye | our own $\eta^*(2)$, $\sigma^*(2)$ (grid argmin, seed-averaged) |
+| Seeds | not stated | seed 0 on both full grids; seeds 1-2 at the 3 best $\eta$ per (scheme, $L$) planned (F2seeds, deferred) |
+| Right panels | $\eta^*(L_\text{base}=2) = 2^{-8}$; $\sigma^*(2)\approx 2^{-6}$ by eye | our own $\eta^*(2)$, $\sigma^*(2)$ (grid argmin; single seed for now) |
 
 **What the paper's Fig. 2 shows** (read off the figure).
 - *SP/µP:* the minimum sits at $2^{-8}$ for $L = 2$ and drifts to about $2^{-9}$ by $L = 128$. At $\eta = 2^{-8}$, loss improves with depth up to about $L = 16$-$32$ and then gets worse.
@@ -372,7 +372,7 @@ Two rows of four panels. **Top:** validation loss vs $\eta$, one curve per depth
 - *CompleteP:* concentric curves with the minimum near $2^{-8}$ at every depth, and loss falling monotonically with $L$ at $\eta = 2^{-8}$.
 - *Bottom row:* the same pattern for $\sigma$. CompleteP's optimum stays near $2^{-6}$-$2^{-5}$; SP/µP and $\alpha=0.5$ get noisy or drift at large $L$.
 
-**Free extras from the same runs.** Figs. 9 and 10 (training loss vs step at $\eta = 2^{-8}$ and $2^{-6}$ for $L\in\{2, 8, 32, 128\}$) come from the top-row runs if we log training loss every step. App. F uses them to show $\alpha = 0.5$'s "crossing" curves. Our E1 (fitted $\eta^*(L)$) and E2 (per-block rows) apply to Fig. 2 as well.
+**Free extras from the same runs.** Figs. 9 and 10 (training loss vs step at $\eta = 2^{-8}$ and $2^{-6}$ for $L\in\{2, 8, 32, 128\}$) come from the top-row runs if we log training loss every step. App. F uses them to show $\alpha = 0.5$'s "crossing" curves. Our E1 ($\eta^*(L)$) and E2 (per-block rows) apply to Fig. 2 as well.
 
 ### 5.2 Fig. 3: learning-rate transfer across depth at 20 TPP (second target)
 
@@ -388,13 +388,13 @@ Four panels: (1) SP/µP, (2) $\alpha = 0.5$, (3) CompleteP, each showing validat
 | Batch | Eq. 46: $B = \max(32,\ 0.7857\,F^{0.1527} - 306.8)$ sequences, $F$ = training FLOPs, rounded to a multiple of 8 | same, with $F$ counted the paper's way (§6.2) |
 | Schedule | warmup $\min(10\%\text{ of steps}, 375\text{M tokens})$, then linear decay to 0 | same |
 | Optimizer | AdamW, $\beta=(0.9,0.95)$, $\epsilon = 10^{-16}$ (scaled by Table 1) | same |
-| Weight decay | $\lambda_\text{base}$ from $\tau_\text{EMA} = 0.1407$, recomputed per run | same (§2.6) |
-| $\eta$ grid | not stated; axis ticks span about $2^{-9}$ to $2^{-5}$ | $2^{-11},\dots,2^{-5}$, one octave apart, every scheme at $L\le 64$; $L=128$: 3-4 values |
+| Weight decay | $\lambda_\text{base}$ from $\tau_\text{EMA} = 0.1407$, recomputed per run | $\lambda_\text{base}$ from our own $\tau^* = 0.178$ (tuned at $L = 2$ in AT0, §6.3), recomputed per run (§2.6) |
+| $\eta$ grid | not stated; axis ticks span about $2^{-9}$ to $2^{-5}$ | $2^{-11},\dots,2^{-4}$, one octave apart, every scheme at $L\le 64$; $L=128$: 4 values per scheme (bracket rule: recipe §7a.6) |
 | y-axis | SlimPajama validation loss | FineWeb-Edu validation loss on a fixed 20M-token split |
-| Seeds | not stated | seed 0 on the full grid; seeds 1-2 at the 3 $\eta$ around each (scheme, $L$)'s best |
+| Seeds | not stated | seed 0 only; seeds 1-2 at the 3 $\eta$ around each (scheme, $L$)'s best are deferred (A2) |
 | Panel 4 | loss at $\eta^*(L_\text{base}=2)$ vs $L$ | same; $\eta^*(L_\text{base})$ is shared, since all schemes are identical at $L=2$ |
 
-**What to look for.** CompleteP's curves should be roughly concentric with minima at the same $\eta$, and panel 4 should show CompleteP's loss falling steadily with depth while the others fall less or turn up. The paper notes that 20 TPP makes all curves flatter than the fixed-token Fig. 2 (Finding 3), so the differences in optimum location may be small. Panel 4 and our fitted $\eta^*(L)$ (E1) are where we expect the clearest signal.
+**What to look for.** CompleteP's curves should be roughly concentric with minima at the same $\eta$, and panel 4 should show CompleteP's loss falling steadily with depth while the others fall less or turn up. The paper notes that 20 TPP makes all curves flatter than the fixed-token Fig. 2 (Finding 3), so the differences in optimum location may be small. Panel 4 and our $\eta^*(L)$ (E1) are where we expect the clearest signal.
 
 ### 5.3 Coordinate checks
 
@@ -425,7 +425,7 @@ The gate (a) additionally measures two things that need extra forward passes and
 
 ### 5.4 Our extra figures
 
-- **E1. $\eta^*(L)$ with intervals over seeds.** For each scheme and depth, $\eta^*(L)$ is the grid point with the lowest seed-averaged loss: no curve fitting (decided 2026-11-28; a parabola through the best three points was dropped because loss-vs-$\eta$ curves are lopsided, rising slowly on the left and steeply on the right, which biases a symmetric fit). Resolution is therefore one octave. Plot $\log_2\eta^*$ vs $\log_2 L$ with a bootstrap interval over seeds (how often the best grid point moves when the seeds are resampled), and report the slope per scheme. Prediction: slope ≈ 0 for CompleteP, positive for $\alpha = 0.5$ (clearly so in Fig. 2), slightly negative for SP/µP in Fig. 2. At 20 TPP the drifts may be smaller (Finding 3).
+- **E1. $\eta^*(L)$ (with intervals over seeds once seeds are run).** For each scheme and depth, $\eta^*(L)$ is the grid point with the lowest loss (seed-averaged when there are seeds): no curve fitting (decided 2026-11-28; a parabola through the best three points was dropped because loss-vs-$\eta$ curves are lopsided, rising slowly on the left and steeply on the right, which biases a symmetric fit; A3 uses parabola vertices only to choose which $\eta$ to run at $L = 128$, never as the reported $\eta^*$). Resolution is therefore one octave. Plot $\log_2\eta^*$ vs $\log_2 L$ with a bootstrap interval over seeds (how often the best grid point moves when the seeds are resampled), and report the slope per scheme. Prediction: slope ≈ 0 for CompleteP, positive for $\alpha = 0.5$ (clearly so in Fig. 2), slightly negative for SP/µP in Fig. 2. At 20 TPP the drifts may be smaller (Finding 3).
 - **E2. Per-block laziness rows** (gate runs). One row of panels per scheme:
   - *Per-block share of the update.* Desideratum 3 in its exact form: block $\ell$'s own one-step change on a fixed input, times $L$, against relative depth $\ell/L$, one curve per $L$. The curves should collapse for $\alpha\in\{0.5,1\}$ and rise with $L$ for SP/µP.
   - *Laziness ratio (Eq. 4) in the real model.* One AdamW step on a single mid-depth block's parameters, true change of $h^{\ell+1}$ vs its linearization (a JVP at init), plotted against $L$. §2.5 predicts log-log slope 0 for CompleteP and $-1/2$ for $\alpha = 0.5$. This is Fig. 6's measurement moved from the width-1 toy to our transformer.
@@ -573,7 +573,7 @@ With the paper's FLOP count for Eq. 46 (now in `hptp/flops.py`, tested against T
 | A0 | coordinate gate at Ladder A's settings ($\lambda$ from $\tau = 0.1$) | 72 short | a few A100-h |
 | A1 | $\eta$ sweep, fixed grid $2^{-11..-4}$ (8 values), $L \le 64$, $\tau = \tau^* = 0.178$ from AT0 (2026-11-30), seed 0 | 128 | ≈ 187 MIG-h + 123 A100-h |
 | AT1 | does $\tau^*$ transfer? $\tau \in \{0.056, 0.1, 0.178, 0.316, 0.562\}$ × 3 schemes × $L\in\{16, 32\}$ at $\eta^*(L_\text{base}) = 2^{-7}$ | 30 | ≈ 59 MIG-h + 19 A100-h |
-| A3 | $L = 128$: $\eta^*(L_\text{base})$ plus a 3-point bracket around the extrapolated $\eta^*$ | ≈ 12 | ≈ 149 A100-h |
+| A3 | $L = 128$: $\eta^*(L_\text{base})$ plus a bracket around the extrapolated $\eta^*$ (rule: recipe §7a.6, 2026-12-01) | 12 | ≈ 153 A100-h |
 | A2 | seeds 1-2 (**deferred**) | – | – |
 
 Every run also logs the gradient noise scale $B_\text{simple}$ (McCandlish et al. 2018), to check on our data whether Eq. 46's batches sit near the critical batch.
@@ -638,11 +638,11 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 15. **Attention kernel: FlexAttention.** PyTorch's FlexAttention lets us add the ALiBi bias inside a fused, FlashAttention-style kernel that `torch.compile` generates, with no extra dependency. It is the standard PyTorch way to run attention variants like ALiBi. The usual alternatives are worse fits here: PyTorch's built-in SDPA with an explicit bias matrix falls back to slower kernels and stores the bias in bf16; FlashAttention-2 supports ALiBi natively and may be somewhat faster, but needs a compiled package matched to Della's CUDA and PyTorch versions; FlashAttention-3 targets H100s, not Della's A100s. Uncompiled calls (coordinate gates, smoke runs) now use a separately compiled FlexAttention instead of PyTorch's slow reference path. The Della pilot measures throughput; if attention dominates the time at large depth, FlashAttention-2 is the fallback to consider.
 16. **Code audit (dual, 2026-11-27):** 41 spec items checked by two independent auditors with independent float64 references; 251 tests. One violation (final validation loss on 10M instead of 20M tokens) and minor issues (follow-up selection at the shared base, a Slurm signal race, $HOME writes on Della, plot pooling, fp32 grad-norm accumulator, global RNG use in the probe), all fixed with regression tests. Not verifiable without a GPU: the CUDA paths (bf16 autocast, compile, fused AdamW, compiled FlexAttention); the smoke test on Della and the pilot cover them. Report: `.audit/20261127-2002/REPORT.md`.
 
-20. **Ladder A plan (2026-11-29):**
+17. **Ladder A plan (2026-11-29):**
     - $\tau_\text{EMA}$ is tuned at $L_\text{base}$ (AT0), and its transfer is tested at $L \in \{16, 32\}$ (AT1). It is not tuned separately per scheme: at $L = 2$ the schemes are the same network, and per-scheme tuning at depth would be tuning at the large model.
     - Revised the same day: AT0's $\tau$ grid is quarter decades from 0.01 to 0.562, and both AT0 and A1 use the fixed $\eta$ grid $2^{-11..-4}$ (8 values; AT0 72 runs with the $\lambda = 0$ column, A1 128 runs). AT0 is kept and sets $\tau^*$ for A1; A0 uses $\tau = 0.1$; $\tau$ ties within 0.01 nats go to the value closest to 0.1. Batch, steps and warmup in AT0 and A0 are the Fig. 3 ones (Eq. 46), since the best $\tau$ depends on the training length.
     - Seed 0 only; A2 is deferred.
-    - $L = 128$ runs at 3-4 $\eta$ per scheme.
+    - $L = 128$ runs at 3-4 $\eta$ per scheme (4 each under the bracket rule agreed 2026-12-01, recipe §7a.6).
     - Every run logs the gradient noise scale.
     - The whole-A100 throttle is 12.
 
@@ -650,9 +650,9 @@ At 60 TFLOP/s, with hardware FLOP counts: F2 ≈ 240 A100-h (8-value $\eta$ grid
 
 **Paper inconsistencies, resolved.**
 
-17. **Final-LN LR = $\eta_\text{base}$ in every scheme.** App. D.3 Eq. 25 is left over from arXiv v1. Table 1 (v2-v4), the derivation, Eq. 22 and the authors' code all give $\eta_\text{base}$ (§2.4).
-18. **Desideratum 2 means $\tfrac{1}{\sqrt N}\|\Delta_{\theta^\ell}h^{\ell+1}\|_2 = \Theta(1/L)$.** The printed squared norm, the squared ratio before it, and "$\eta = \Theta(L^{1-\alpha})$" after it are slips that persist through v1-v4 (§2.3).
-19. **Grad clipping in the paper:** never stated in v1-v4. The authors' minimal code clips the global norm at 1.0.
+18. **Final-LN LR = $\eta_\text{base}$ in every scheme.** App. D.3 Eq. 25 is left over from arXiv v1. Table 1 (v2-v4), the derivation, Eq. 22 and the authors' code all give $\eta_\text{base}$ (§2.4).
+19. **Desideratum 2 means $\tfrac{1}{\sqrt N}\|\Delta_{\theta^\ell}h^{\ell+1}\|_2 = \Theta(1/L)$.** The printed squared norm, the squared ratio before it, and "$\eta = \Theta(L^{1-\alpha})$" after it are slips that persist through v1-v4 (§2.3).
+20. **Grad clipping in the paper:** never stated in v1-v4. The authors' minimal code clips the global norm at 1.0.
 
 ## 8. Check your understanding
 

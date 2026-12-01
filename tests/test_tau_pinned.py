@@ -59,3 +59,38 @@ def test_preflight_checks_at1_eta(tmp_path):
         pf.main([d, "AT1", "--tau", "0.177828", "--eta-center", str(2.0 ** -8)])
     with pytest.raises(SystemExit):
         pf.main([d, "A1", "--tau", "0.1"])
+
+
+def test_every_ladder_a_train_config_needs_tau():
+    """Audit 2026-12-01, finding 4: the guard covers all of Ladder A except the named pre-tuning infrastructure tests."""
+    with pytest.raises(ValueError, match="tau_ema"):
+        mc.train_cfg("Anew", "completep", mc.A_N, 8, 2.0 ** -7, 0, **mc.A_KW)
+    assert "tau_ema" not in mc.train_cfg("requeue2", "completep", mc.A_N, 16, 2.0 ** -8, 0, **mc.A_KW)
+
+
+def test_at0_symmetric_tie_goes_to_the_lower_loss(tmp_path):
+    """Audit 2026-12-01, finding 5: 0.0562 and 0.178 sit a quarter decade either side of 0.1; with 0.1 itself out of
+    the tie, the lower loss decides (not 6-digit rounding)."""
+    for lower in (0.0562341, 0.177828):
+        rows = []
+        for t in mc.TAU_GRID + (None,):
+            for e in range(-11, -3):
+                v = 4.0 + 0.01 * (e + 7) ** 2
+                if t is None or abs(t - 0.1) < 1e-9:
+                    v += 0.05
+                elif math.isclose(t, lower, rel_tol=1e-5):
+                    v -= 0.002
+                elif not (math.isclose(t, 0.0562341, rel_tol=1e-5) or math.isclose(t, 0.177828, rel_tol=1e-5)):
+                    v += 0.05
+                rows.append(dict(phase="AT0", scheme="mup", N=256, L=2, eta=2.0 ** e, seed=0, val_loss=v,
+                                 diverged=False, kind="train", tau_ema=t if t is not None else 0.0,
+                                 notes="shared_base"))
+        p = tmp_path / f"AT0_{lower}.parquet"
+        pd.DataFrame(rows).to_parquet(p)
+        tau, eta = mc.select_tau_eta(str(p), verbose=False)
+        assert math.isclose(tau, lower, rel_tol=1e-5) and eta == 2.0 ** -7
+
+
+def test_tau_override_warns_when_from_is_skipped(capsys):
+    mc._tau_eta(_args(tau=0.1, from_results="whatever.parquet"), "A1", need_eta=False)
+    assert "not re-checked" in capsys.readouterr().err
