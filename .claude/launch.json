@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "blog",
+      "runtimeExecutable": "quarto",
+      "runtimeArgs": ["preview", "blog", "--port", "4321", "--no-browser", "-M", "draft-mode:visible"],
+      "port": 4321
+    }
+  ]
+}

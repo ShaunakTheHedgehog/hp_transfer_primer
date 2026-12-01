@@ -1,0 +1,9 @@
+---
+title: "hp_transfer_primer"
+listing:
+  contents: posts
+  sort: "date desc"
+  type: default
+---
+
+Notes from replicating hyperparameter transfer results: tune a small model, then check whether its learning rate and init scale still work on a much bigger one.

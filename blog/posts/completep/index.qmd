@@ -1,0 +1,216 @@
+---
+title: "Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP"
+subtitle: "Depth-wise hyperparameter transfer, from the desiderata to the loss curves"
+author: "Shaunak"
+date: "2026-12-01"
+draft: true
+categories: [hyperparameter transfer, depth, CompleteP]
+---
+
+<!-- DRAFT written by Claude for Shaunak to rewrite. Numbers and figures are from our runs; the prose is a first
+pass. Places that need your own view are marked TODO. -->
+
+When you train a big model you can't afford to tune its learning rate on the big model. The usual trick is to tune a small model and hope the answer carries over. Whether it does depends on how you parameterize the network: how the init scales, the per-layer learning rates and the forward multipliers change as the model grows. µP (Yang et al. 2022) gets this right for **width**. This post is about **depth**.
+
+The paper I'm replicating is Dey et al. 2025, *Don't be lazy: CompleteP enables compute-efficient deep transformers*. Its claim is simple to state. Scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still the best learning rate at 128 layers. The common alternatives, no depth scaling at all or a $1/\sqrt L$ branch multiplier, don't manage that.
+
+I reproduced the paper's Fig. 2 (transfer at a fixed 300M tokens) and its coordinate checks. Fig. 3 (transfer at 20 tokens per parameter) is running now. Everything is at width 256, from 2 to 128 layers, on FineWeb-Edu instead of the paper's SlimPajama.
+
+<!-- TODO(Shaunak): a sentence or two on why you care about this (scaling work, the theory side). -->
+
+## The setup in one paragraph
+
+The model is a GPT-style transformer: pre-LayerNorm blocks, attention with ALiBi in place of position embeddings, a ReLU² MLP, untied input and output embeddings. Each layer adds two residual branches to a running vector $h$, the residual stream:
+
+$$
+h^{\ell+1} = h^\ell + m_L^{-\alpha}\, \mathcal F_\ell\big(\mathrm{LN}(h^\ell)\big), \qquad m_L = L / L_\text{base},\ L_\text{base} = 2 .
+$$
+
+The exponent $\alpha$ names the scheme:
+
+- **SP/µP**, $\alpha = 0$: no depth control. (At fixed width, SP and µP are the same model, so the paper lumps them together.)
+- **$\alpha = 1/2$**: the $1/\sqrt L$ branch multiplier from earlier work on infinitely deep ResNets.
+- **CompleteP**, $\alpha = 1$.
+
+Everything is written relative to a base model with 2 layers and width 256. At $L = 2$ all three schemes are literally the same network, so "tune the base, then transfer" means something precise.
+
+The other details follow the paper. Heads have a fixed size of 64, and attention scores use $q\cdot k/d_\text{head}$ (the µP scale) in every scheme. Sequences are 2048 tokens long, with the GPT-2 tokenizer. The base init scale is $\sigma = 0.02$. The optimizer is AdamW with $\beta = (0.9, 0.95)$ and $\epsilon = 10^{-16}$, with a linear warmup over the first 10% of steps (the paper caps it at 375M tokens, which never binds at our sizes) and then a linear decay to zero. Every run is scored on the same held-out 20M tokens of validation data. The "best" learning rate is simply the grid point with the lowest validation loss; I don't fit a curve.
+
+## What we want from a depth parameterization
+
+The paper's argument starts from a short list of things that should stay true as $L$ grows. I find it easiest to think of the residual stream as having a fixed "budget" of change, which the blocks share.
+
+1. **Stable at init.** The residual stream has order-one entries at every depth, before any training.
+2. **Order-one change in the output.** Training moves the logits by a fixed amount, not more as the model grows.
+3. **Each block does its share.** One training step on block $\ell$ moves the residual stream by $\Theta(1/L)$ per coordinate. Summed over $L$ blocks, the stream moves by $\Theta(1)$. No block is frozen and no block dominates.
+4. **Complete (non-lazy) feature learning.** Each block stays as nonlinear in its own weights at 128 layers as it was at 2. This is the paper's new requirement.
+5. **Stable as $L\to\infty$.** The total change of the residual stream over training stays bounded as depth grows.
+
+Desiderata 1 to 3 and 5 can be satisfied by more than one $\alpha$. Desideratum 4 is what picks out $\alpha = 1$.
+
+### Stable init needs $\alpha \ge 1/2$
+
+At init each branch adds a fresh random vector to the stream. With pre-LN, every branch sees a normalized input, so each one contributes an order-one vector times $L^{-\alpha}$. Independent vectors add up like a random walk, so after $L$ blocks the stream has picked up variance $L \cdot L^{-2\alpha}$. That stays bounded only if $\alpha \ge 1/2$.
+
+::: {.callout-note collapse="true"}
+## Derivation: the variance recursion
+
+Let $H^\ell = \tfrac1N\|h^\ell\|^2$. At init the branch output is independent of $h^\ell$, so the cross term averages out and
+
+$$
+H^{\ell+1} = H^\ell + L^{-2\alpha}\,\tfrac1N\|\mathcal F_\ell(\mathrm{LN}(h^\ell))\|^2 = H^\ell + L^{-2\alpha}\,\Theta(1).
+$$
+
+Summing over $L$ blocks, $H^L = H^0 + \Theta(L^{1-2\alpha})$. For SP/µP ($\alpha = 0$) the stream variance grows linearly in depth. The final LayerNorm rescales it before the output, so the logits are fine, but each block's share of the stream shrinks like $L^{-1/2}$. Without pre-LN the growth is multiplicative, $\big(1 + c\,L^{-2\alpha}\big)^L$, and the conclusion is the same.
+:::
+
+### Each block doing its share sets the learning rates
+
+Under Adam, an update has entries of size $\eta$ whatever the gradient's size, so choosing the update size and choosing the learning rate are the same thing. A weight update in block $\ell$ is aligned with the activations it acts on, so its effect on the block's output is a coherent sum over $N$ coordinates, of size $N\eta$. After the branch multiplier, block $\ell$ moves the stream by $L^{-\alpha} N \eta_\ell$. Setting this to $1/L$ gives
+
+$$
+\eta_\ell = \eta_\text{base}\; m_N^{-1}\, m_L^{\alpha - 1}.
+$$
+
+For CompleteP the depth factor is $m_L^0 = 1$: the hidden learning rate is plain µP, and the $1/L$ comes entirely from the branch multiplier. For $\alpha = 1/2$ the hidden learning rate has to shrink like $L^{-1/2}$.
+
+::: {.callout-note collapse="true"}
+## Derivation: why the $L$ shares add up to order one
+
+The per-block changes don't point in random directions. The backward signal reaches every block through the residual path almost unchanged, so the updates in different blocks are strongly correlated, and their effects on the final stream add coherently. $L$ aligned contributions of size $1/L$ give a total of order one, which is desideratum 5. Had they been independent, the total would be $L^{-1/2}$ and deep models would stop learning.
+
+For SP/µP, each block moves the stream by order one, so the total grows like $L$. That growth is what the coordinate check below shows.
+:::
+
+### The fix everyone missed: biases and LayerNorm
+
+The same counting applies to biases and LayerNorm gains inside each block, with one difference. A bias isn't multiplied by an $N$-dimensional input, so there is no coherent sum over $N$, and its learning rate needs no width factor. The depth factor is the same: $\eta\, m_L^{\alpha-1}$.
+
+Earlier $\alpha = 1/2$ recipes only corrected the weights. In a transformer with biases and trainable LayerNorm, that leaves the biases and gains moving the stream by $L^{-1/2}$ per block, $\sqrt L$ in total, and training gets worse with depth. The paper's App. B makes this point. For $\alpha = 1$ the correction is $m_L^0 = 1$, which is one reason CompleteP never had the problem.
+
+### Laziness, and why only $\alpha = 1$ is "complete"
+
+Here is the part I found most interesting. Take a toy block with two weights in a row, $h \mapsto h + L^{-\alpha} W_2 W_1 h$. One training step changes each weight by $\Delta W = \Theta(L^{\alpha-1})$ (from the learning rate above). The change in the block's output has a part linear in the updates and a part quadratic in them:
+
+$$
+\Delta h = L^{-\alpha}\Big(\underbrace{W_2 h\,\Delta W_1 + W_1 h\,\Delta W_2}_{\Theta(L^{\alpha-1})}\Big) + L^{-\alpha}\underbrace{h\,\Delta W_1 \Delta W_2}_{\Theta(L^{2\alpha-2})} .
+$$
+
+The ratio of nonlinear to linear is $L^{\alpha - 1}$. For $\alpha = 1$ it is order one at every depth. For $\alpha = 1/2$ it shrinks like $L^{-1/2}$: at 128 layers each block is eight times "more linear" than at 2 layers. The block becomes **lazy**, like a layer in the neural tangent kernel regime, even though the network as a whole still learns.
+
+The intuition for transfer: the best learning rate at the base is tuned to a particular mix of linear and nonlinear behavior inside each block. If that mix drifts with depth, there's no reason for the optimum to stay put.
+
+::: {.callout-note collapse="true"}
+## How we measure laziness
+
+After the first training step, take each layer (attention plus MLP, branch multipliers included) and hold its input fixed. Compare the true change in its output from its own update with the linearized change, computed around the weights before the update (a Jacobian-vector product). The ratio $\|\Delta h - \Delta h^\text{lin}\| / \|\Delta h^\text{lin}\|$ is the paper's Eq. 4. Higher means less lazy. The $k$-th order term of the expansion scales like $L^{-\alpha}L^{k(\alpha-1)}$, so only $\alpha = 1$ keeps every order on the same footing.
+
+<!-- TODO(Shaunak): this is a heuristic. The paper doesn't prove laziness is what breaks transfer for α = 1/2.
+Worth a sentence in your words on how convincing you find it. -->
+:::
+
+### Weight decay and Adam's ε
+
+Two optimizer details get the same treatment. **Weight decay** on hidden weights is $\lambda\, m_N$, with no depth factor: the decay term and the gradient term in an AdamW step both carry the same learning rate, so the depth factor cancels between them, and only the width factor from the coherent sum is left. **Adam's ε** should scale like the gradients it is added to, which are smaller inside the residual branches by $m_L^{-\alpha}$. With $\epsilon = 10^{-16}$, ε is far below the gradient scale at our sizes, so this rule is nearly inert here. I implemented it anyway.
+
+## The parameterization table
+
+Putting it together gives the paper's Table 1. Here $m_N = N/256$ and $m_L = L/2$; $\sigma, \eta, \lambda, \epsilon$ are the values tuned at the base model. "Hidden" means every linear layer inside a block.
+
+{{< include _table1.md >}}
+
+This table is generated from the same file the model code reads its multipliers from, so it can't drift from what actually ran.
+
+In the depth experiments the width is fixed ($m_N = 1$), so every width factor drops out. The schemes then differ in only three places:
+
+| | SP/µP | $\alpha = 1/2$ | CompleteP |
+|---|---|---|---|
+| residual multiplier | $1$ | $m_L^{-1/2}$ | $m_L^{-1}$ |
+| LR of hidden weights, biases, block LN | $\eta$ | $\eta\, m_L^{-1/2}$ | $\eta$ |
+| Adam ε in blocks | $\epsilon$ | $\epsilon\, m_L^{-1/2}$ | $\epsilon\, m_L^{-1}$ |
+
+With the paper's $\epsilon = 10^{-16}$, the last row barely matters. So in these experiments **CompleteP is SP/µP with a $1/m_L$ on each residual branch, and nothing else.** Everything below comes from that one factor.
+
+### Is the baseline fair?
+
+A failure to transfer only means something if the baseline is the paper's baseline. I checked ours against the paper and the authors' public code. The paper's "SP/µP" runs are the µP code path at width multiplier 1 with no depth control, and so are ours. A few choices the paper leaves implicit I took from the authors' code: LayerNorm gains start at 1 and biases at 0, embeddings are decayed but LayerNorms and biases are not, and the final LayerNorm keeps the base learning rate. A unit test checks that every parameter group's init, learning rate, ε and decay in the built model match the table above, and another checks that all schemes give identical losses at the base size.
+
+## Checking the scaling before training: coordinate checks
+
+Before spending GPU hours on transfer sweeps, it's worth checking that the network actually behaves as the derivations predict. A coordinate check trains each depth for 10 steps at the same base learning rate and measures how much things moved. It isn't a performance test. It checks scaling exponents: flat in $L$, growing, or shrinking.
+
+![Coordinate check at steps 2 to 10 (lighter to darker); width 256, constant $\eta = 2^{-8}$, batch 128, no weight decay, 3 seeds (band = min/max). Rows: change of the final residual stream since step 1 (the paper's Fig. 7 quantity), the same change since init per coordinate, change of the logits since init, and the change of each MLP branch before its $m_L^{-\alpha}$ multiplier, averaged over blocks.](figs/F2A0_coord.png){#fig-coord}
+
+These are the models of the Fig. 2 experiment below, with its batch size and no weight decay. The one difference is a constant learning rate, because ten steps into a real warmup nothing would have moved yet. The picture matches the paper's Fig. 7:
+
+- **SP/µP** (left): the change in the final residual stream grows by about 60× from 2 to 256 layers. Every block moves the stream by order one, so the total grows with depth.
+- **$\alpha = 1/2$** (middle): it shrinks with depth, by about 10×. Each MLP branch's own change (bottom row, before the multiplier) falls by more than two orders of magnitude.
+- **CompleteP** (right): roughly flat at every step.
+- **Logits** (third row): roughly flat for all three. The final LayerNorm hides the residual stream's scale from the output, which is why looking at logits alone would not have caught the problem.
+
+![Measured after the first step. Top: $L$ times the RMS change of each layer's output from its own update, with its input held fixed, against relative depth. Desideratum 3 says these curves should not depend on $L$ (the axis label uses the paper's numbering, where this is desideratum 2). Bottom: laziness ratio (higher = less lazy), median over layers.](figs/F2A0_coord_blocks.png){#fig-blocks}
+
+The second figure tests desideratum 3 and laziness directly.
+
+- **Top row.** For $\alpha = 1/2$ the curves collapse onto one, so each layer does its $1/L$ share. CompleteP's nearly collapse, drifting down by about a third between 2 and 256 layers (median 1.10 to 0.70). SP/µP's climb with $L$, to almost 300 at 256 layers: each layer does a full share instead of $1/L$ of one.
+- **Bottom row.** This is the cleanest result in the project for me. CompleteP's laziness ratio is flat at about 0.3 from 2 to 256 layers. For $\alpha = 1/2$ it falls steadily, roughly like $L^{-0.7}$, down to 0.02 at 256 layers. That is the "lazy" in the paper's title, measured in a real transformer. (SP/µP's rises toward 1. My reading is that each layer's update is now so large that the first-order picture stops being a good description, which is a different kind of problem.)
+
+## Result 1: learning-rate transfer at fixed tokens (Fig. 2, top)
+
+The first transfer experiment changes only depth. Every run sees the same 300M tokens, in 1144 steps of 128 sequences, with no weight decay and no gradient clipping. This is closest to the setting the theory talks about, which is why I did it before the paper's Fig. 3. Fig. 3 changes the token count, batch size, number of steps and weight decay together with depth. If transfer failed here, the parameterization would be the problem; if it held here but failed in Fig. 3, the extra knobs would be the suspects. I swept $\eta$ over $2^{-11}$ to $2^{-4}$ at each depth, for each scheme: 152 runs, since the three schemes share the 2-layer model.
+
+![Validation loss vs learning rate, one curve per depth (light = shallow, dark = deep). Stars mark each curve's minimum; the dotted line is the best learning rate at $L = 2$. Fourth panel: loss at the $L = 2$ optimum vs depth (dashed: at each depth's own optimum). Fifth panel: best learning rate vs depth. One seed.](figs/F2eta_fig2_top.png){#fig-eta .column-page}
+
+- **SP/µP**: the optimum drifts down with depth, from $2^{-7}$ to $2^{-9}$. Worse, the loss stops improving after 32 layers, even at each depth's own best learning rate. At $L = 2$'s best learning rate, the 128-layer model is far worse than the 8-layer one (4.72 vs 4.06).
+- **$\alpha = 1/2$**: the optimum drifts up, from $2^{-7}$ to $2^{-5}$. The scheme shrinks the hidden learning rate by $L^{-1/2}$, and the deep models seem to want some of that back.
+- **CompleteP**: the curves are nested, with the optimum at $2^{-7}$ or $2^{-8}$ at every depth (neighboring grid points that are nearly tied). Loss keeps falling with depth, from 4.36 at 2 layers to 3.74 at 128. At $L = 2$'s learning rate, the 128-layer model reaches 3.80, against 4.05 for $\alpha = 1/2$ and 4.72 for SP/µP.
+
+Our base optimum is $2^{-7}$, one octave above the paper's $2^{-8}$. Different data (FineWeb-Edu vs SlimPajama) is the likely reason; what matters is how it moves with depth, and that matches the paper.
+
+## Result 2: init-scale transfer (Fig. 2, bottom)
+
+The same experiment with the init scale $\sigma$ on the x-axis, at a fixed $\eta = 2^{-8}$.
+
+![Validation loss vs init scale $\sigma$ (embedding, hidden and unembedding weights), at $\eta = 2^{-8}$, 300M tokens, one seed. Panels as in the previous figure.](figs/F2sigma_fig2_bottom.png){#fig-sigma .column-page}
+
+CompleteP's best $\sigma$ is $2^{-6}$ at every depth (at 8 layers $2^{-5}$ wins by 0.001 nats, a tie), and at $\sigma = 2^{-6}$ its loss falls from 4.38 to 3.76. SP/µP's optimum drifts up to $2^{-4}$, and its deep curves are jagged at small $\sigma$ (the 128-layer model at $\sigma = 2^{-6}$ ends at 5.21). The $\alpha = 1/2$ optimum drifts down, and its loss gets worse past 16 to 32 layers. Part of that is because $\eta = 2^{-8}$ is below its own optimal learning rate at depth.
+
+## In progress: transfer at 20 tokens per parameter (Fig. 3)
+
+The paper's Fig. 3 is the more practical setting. Each depth trains on 20 tokens per parameter, so deeper models see more data (546M tokens at 2 layers, 2.5B at 128). The batch size grows with compute, following the paper's own empirical fit (its Eq. 46): $B = \max(32,\ 0.7857\,F^{0.1527} - 306.8)$ sequences, where $F$ is the training FLOPs counted the paper's way. That gives 32 sequences up to 8 layers, then 48, 88, 152 and 232 at 16, 32, 64 and 128 layers. Our FLOP count reproduces the batch sizes in the paper's Table 5.
+
+Weight decay is on, and is set through its timescale. AdamW's decay turns the weights into a moving average of recent updates. We fix that average's memory as a fraction $\tau$ of training, which gives $\lambda = 1/(\tau\,\eta\,\text{steps})$. Sweeping $\eta$ at fixed $\tau$ means $\lambda$ changes along the sweep, as in the paper. Gradients are clipped at norm 1.0 for every scheme, as in the authors' code.
+
+Before the main sweep, I tuned $\tau$ at the 2-layer base model:
+
+![Validation loss over $\tau$ and $\eta$ at $L = 2$ (Fig. 3 settings: 546M tokens, batch 32, gradient clipping at 1.0).](figs/AT0_tau.png){#fig-tau}
+
+The optimum is flat: any $\tau$ from 0.1 to 0.56 is within 0.01 nats of the best. I picked $\tau = 0.178$ (the paper used 0.14). Weight decay only helps a little here; no decay is 0.014 nats behind. Very short memories ($\tau \le 0.03$) hurt a lot. The best learning rate is $2^{-7}$ for every reasonable $\tau$.
+
+What's running on Della now, all at $\tau = 0.178$ unless stated:
+
+- **The main sweep:** 2 to 64 layers, 8 learning rates, 3 schemes (128 runs).
+- **Does $\tau$ transfer?** Five values of $\tau$ from 0.056 to 0.56, at 16 and 32 layers, for each scheme, at the best 2-layer learning rate ($2^{-7}$). If the best $\tau$ moves with depth for some scheme, that's a finding to report, not something to re-tune.
+- **Next, 128 layers:** only 3 to 4 learning rates per scheme: the 2-layer optimum, plus three points around the optimum extrapolated from each scheme's trend over 8 to 64 layers. A full 8-point sweep at 128 layers would cost about 300 A100-hours on its own.
+
+The coordinate check at these settings already passes, with the same picture as above. Every run also logs the gradient noise scale (McCandlish et al. 2018), a measured proxy for the critical batch size. That will show whether the paper's batch rule, fitted on SlimPajama, also suits FineWeb-Edu. At 2 layers it does: the measured noise scale averages about 15 sequences over training, a bit under the batch of 32.
+
+<!-- TODO: Fig. 3 four panels and the eta*-vs-L plot go here once A1 and A3 are collected. -->
+
+## What's different from the paper
+
+- **Data.** FineWeb-Edu (GPT-2 tokenizer) instead of SlimPajama. Absolute losses aren't comparable to the paper's; the trends are.
+- **One seed** per point. The paper reports no seeds or error bars, and the authors' code uses one fixed seed. Neighboring learning rates that differ by less than about 0.01 nats are effectively tied, which explains CompleteP's $2^{-7}$/$2^{-8}$ zigzag.
+- **Gradient clipping.** The paper doesn't mention it; the authors' code clips at 1.0. I use no clipping for Fig. 2 and 1.0 for every scheme in Fig. 3.
+- **Learning-rate grid.** Wider than the paper's ($2^{-11}$ to $2^{-4}$), because some of $\alpha = 1/2$'s deep curves were still falling at the paper's right edge.
+- **Paper typos.** A few equations in the paper's appendix are inconsistent with its Table 1 (a stray square in desideratum 3, a sign in one learning-rate exponent, an old final-LayerNorm rule). The table and the authors' code agree with each other, and that's what I implemented.
+
+## Takeaways so far
+
+<!-- TODO(Shaunak): your own words. Candidates: -->
+
+- One factor of $1/L$ on each residual branch is enough to make the learning rate and init scale transfer from 2 to 128 layers, at a fixed token budget.
+- The $1/\sqrt L$ alternative controls the size of the updates but makes each block lazy, and its optimum drifts with depth.
+- Coordinate checks catch all of this in a few GPU-minutes, before any long run.
+
+*Code, configs and every result table are in the [repo](https://github.com/ShaunakTheHedgehog/hp_transfer_primer). Each figure can be rebuilt from `results/`.*

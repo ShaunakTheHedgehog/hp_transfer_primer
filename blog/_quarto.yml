@@ -1,0 +1,21 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "hp_transfer_primer"
+  description: "Replicating hyperparameter transfer, from width-wise µP to CompleteP"
+  navbar:
+    left:
+      - href: index.qmd
+        text: Posts
+    right:
+      - icon: github
+        href: https://github.com/ShaunakTheHedgehog/hp_transfer_primer
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    html-math-method: mathjax
+    fig-align: center
