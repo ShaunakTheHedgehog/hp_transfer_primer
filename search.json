@@ -1,0 +1,9 @@
+[
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "hp_transfer_primer",
+    "section": "",
+    "text": "Notes from replicating hyperparameter transfer results: tune a small model, then check whether its learning rate and init scale still work on a much bigger one.\n\n\n\n\n\n\n\n\nNo matching items"
+  }
+]
