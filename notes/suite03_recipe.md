@@ -56,7 +56,7 @@ title: "Suite 3 recipe: every ingredient of the CompleteP experiments"
 | AT0 | τ_EMA tuning at the base (Ladder A, L = 2) | τ ∈ 0.01 × 10^{k/4}, k = 0..7 (0.01 .. 0.562), plus λ = 0 (9) × η = 2^-11..2^-4 (8); 72 runs; full detail §7a |
 | AT1 | does τ_EMA transfer with depth? | τ ∈ {0.056, 0.1, 0.178, 0.316, 0.562} (5 quarter-decade steps centred on τ* = 0.178) × 3 schemes × L ∈ {16, 32}, at η*(L_base) = 2^-7 from AT0; 30 runs (§7a) |
 | A0 | Ladder A coordinate gate | as F2A0 but Eq. 46 batch per L, λ from τ = 0.1 at η = 2^-8 (full-run steps), clip 1.0 (§7a) |
-| **A1, A1x, A3, A3x** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ* = 0.178 (AT0, 2026-11-30), clip 1.0, seed 0. A1: fixed 8-point η grid 2^-11..2^-4 at L ≤ 64; A3: L = 128 at 3-4 η; A1x/A3x: grid-edge extensions (§7a) |
+| **A1, A1x, A3, A3x** | **Fig. 3** | N = 256, 20 TPP, Eq. 46 batch (B = 32/32/32/48/88/152/232 for L = 2..128), λ from τ* = 0.178 (AT0, 2026-11-30), clip 1.0, seed 0. A1: fixed 8-point η grid 2^-11..2^-4 at L ≤ 64; A3: L = 128 at 4 η per scheme on the A1 results (12 runs, §7a.6); A1x/A3x: grid-edge extensions (§7a) |
 | A2 | extra seeds (**deferred**, 2026-11-29) | seeds 1, 2 at the 3 best η per (scheme, L) |
 | B0-B3 | Ladder B (fixed N/L = 32) | base (64, 2), d_head 32, SP/µP/CompleteP, rungs (64,2)..(512,16) |
 
