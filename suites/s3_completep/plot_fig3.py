@@ -73,13 +73,14 @@ def bootstrap_opt(cell: pd.DataFrame, n_boot=500, rng=None):
     return point, np.percentile(boots, 5), np.percentile(boots, 95)
 
 
-def plot(df, schemes, out, title, xvar="eta"):
+def plot(df, schemes, out, title, xvar="eta", gap_ref=None):
     sym = "η" if xvar == "eta" else "σ_init"
     sizes = sorted(df["size"].unique(), key=lambda s: (s[1], s[0]))
     cols = RAMP[-len(sizes):] if len(sizes) <= len(RAMP) else RAMP
     nP = len(schemes)
-    fig, axes = plt.subplots(1, nP + 2, figsize=(3.3 * (nP + 2), 3.2),
-                             gridspec_kw=dict(width_ratios=[1] * nP + [0.9, 0.9]))
+    nX = 3 if gap_ref else 2
+    fig, axes = plt.subplots(1, nP + nX, figsize=(3.3 * (nP + nX), 3.2),
+                             gridspec_kw=dict(width_ratios=[1] * nP + [0.9] * nX))
     fin = df.v[np.isfinite(df.v)]
     best_per_cell = df.groupby(["scheme", "size", "x"]).v.mean().groupby(["scheme", "size"]).min()
     ylo, yhi = fin.min() - 0.03, best_per_cell[np.isfinite(best_per_cell)].max() + 0.6
@@ -131,8 +132,32 @@ def plot(df, schemes, out, title, xvar="eta"):
     ax.set_title(f"loss at {sym}*(L_base)  (dashed: own best {sym})", color=INK, fontsize=9)
     ax.legend(fontsize=7)
 
+    if gap_ref:
+        # extra: panel 4 as a difference to one reference scheme, so gaps of a few hundredths of a nat are visible
+        ax = axes[nP + 1]
+        ref = {sz: df[(df.scheme == gap_ref) & (df["size"] == sz)].groupby("x").v.mean() for sz in sizes}
+        for s in schemes:
+            if s == gap_ref:
+                continue
+            xs, d_base, d_own = [], [], []
+            for sz in sizes:
+                cell = df[(df.scheme == s) & (df["size"] == sz)].groupby("x").v.mean()
+                if cell.empty or ref[sz].empty:
+                    continue
+                xs.append(np.log2(sz[1]))
+                d_base.append(cell.get(x_base_star, np.nan) - ref[sz].get(x_base_star, np.nan))
+                d_own.append(cell.min() - ref[sz].min())
+            ax.plot(xs, d_base, color=CAT[s], marker="o", ms=4, label=LABEL[s].split(" (")[0])
+            ax.plot(xs, d_own, color=CAT[s], ls="--", lw=1.2, alpha=0.8)
+        ax.axhline(0, color=CAT[gap_ref], lw=1.2)
+        ax.set_xticks([np.log2(sz[1]) for sz in sizes], [str(sz[1]) for sz in sizes])
+        ax.set_xlabel("depth L")
+        ax.set_ylabel(f"loss minus {LABEL[gap_ref].split(' (')[0]} (nats)")
+        ax.set_title(f"gap to {LABEL[gap_ref].split(' (')[0]}  (dashed: own best {sym})", color=INK, fontsize=9)
+        ax.legend(fontsize=7)
+
     # extra: eta*(L) with bootstrap CI
-    ax = axes[nP + 1]
+    ax = axes[-1]
     for j, s in enumerate(schemes):
         pts = [(np.log2(sz[1]) + 0.05 * (j - 1), *opt[(s, sz)]) for sz in sizes if (s, sz) in opt]
         if not pts:
@@ -159,9 +184,11 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="LR transfer across depth at 20 tokens/param (cf. CompleteP Fig. 3)")
     ap.add_argument("--xvar", default="eta", choices=["eta", "sigma"])
+    ap.add_argument("--gap", default=None, choices=list(LABEL),
+                    help="add a panel: loss minus this scheme's, at eta*(L_base) and at each own best (Fig. 3 extra)")
     a = ap.parse_args()
     df, schemes = load(a.results, a.xvar)
-    plot(df, schemes, a.out, a.title, a.xvar)
+    plot(df, schemes, a.out, a.title, a.xvar, gap_ref=a.gap)
 
 
 if __name__ == "__main__":

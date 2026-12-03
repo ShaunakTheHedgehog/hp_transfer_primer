@@ -21,7 +21,7 @@ from hptp.param_tables import render_markdown  # noqa: E402
 FIGS = os.path.join(ROOT, "results", "della_collected", "figs")
 POSTS = {
     "completep": ["F2A0_coord.png", "F2A0_coord_blocks.png", "F2eta_fig2_top.png", "F2sigma_fig2_bottom.png",
-                  "AT0_tau.png"],
+                  "AT0_tau.png", "fig3_final.png", "A1_A3_noise.png"],
 }
 SYM = {"σ²": r"\sigma^2", "η": r"\eta", "λ": r"\lambda", "ε": r"\epsilon", "1": "1"}
 
