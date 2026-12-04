@@ -1,8 +1,8 @@
 ---
 title: "Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP"
-subtitle: "Depth-wise hyperparameter transfer, from the desiderata to the loss curves"
-author: "Shaunak"
-date: "2026-12-01"
+subtitle: "A primer on depth-wise hyperparameter transfer in Transformer models"
+author: "Shaunak Bhandarkar"
+date: "2026-12-04"
 draft: true
 categories: [hyperparameter transfer, depth, CompleteP]
 ---
@@ -10,11 +10,24 @@ categories: [hyperparameter transfer, depth, CompleteP]
 <!-- DRAFT written by Claude for Shaunak to rewrite. Numbers and figures are from our runs; the prose is a first
 pass. Places that need your own view are marked TODO. -->
 
-When you train a big model you can't afford to tune its learning rate on the big model. The usual trick is to tune a small model and hope the answer carries over. Whether it does depends on how you parameterize the network: how the init scales, the per-layer learning rates and the forward multipliers change as the model grows. µP (Yang et al. 2022) gets this right for **width**. This post is about **depth**.
+In modern AI settings, compute is precious. Imagine that you have a large but fixed compute budget and are tasked with training a massive AI model within that budget.
+At the scale of today's frontier models, you simply cannot afford to spend compute on tune the hyperparameters of the big model. It would be much better to know how to set the hyperparameters of the large model *a priori* and use the compute budget on training a single model that ends up performing well.
+One way to achieve this is to use **hyperparameter transfer**: tune the hyperparameters a small model and use them to immediately pin down good hyperparameters for a scaled-up, large model. 
 
-The paper I'm replicating is Dey et al. 2025, *Don't be lazy: CompleteP enables compute-efficient deep transformers*. Its claim is simple to state. Scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still the best learning rate at 128 layers. The common alternatives, no depth scaling at all or a $1/\sqrt L$ branch multiplier, don't manage that.
+Whether there is good transfer ultimately depends on how you parameterize the network: how the initial weight scales, the per-layer learning rates, and the forward multipliers change as the model grows. 
+The idea of hyperparameter transfer goes back to the $\mu$P parameterization (Yang et al., 2022), which enables good transfer of learning rate across scaling the model **width**. 
+Numerous subsequent papers have extended hyperparameter transfer across scaling depth (Bordelon et al., 2023) as well as to modern Transformer architectures in which width and depth are scaled (Dey et al., 2025; Mlodozeniec et al., 2025; Jiang et al., 2026).
 
-I reproduced the paper's Fig. 2 (transfer at a fixed 300M tokens), its Fig. 3 (transfer at 20 tokens per parameter) and its coordinate checks. Everything is at width 256, from 2 to 128 layers, on FineWeb-Edu instead of the paper's SlimPajama.
+At the core of hyperparameter transfer is the following philosophy. If you find a good *parameterization* for a neural network architecture --- a set of specifications for how activations and initial weights in a neural network ought to be scaled (with width, depth, etc.) --- the model trains stably (i.e. activations and gradients do not blow up or vanish) and trains well (each set of weights learns nontrivially).
+Mathematically, we can imagine that such a model has some infinite size limit (e.g. as width, depth, etc. are taken to infinity), meaning that any finite-size model with this parameterization may be viewed as a slight perturbation of an idealized learning system, namely the infinite-size limiting model.
+Furthermore, because finite-size models tend to this idealized limit as they are scaled up, we expect model hyperparameters and performance to behave predictably across scale. In particular, we ought to be able to tune the hyperparameters of a small model well, use them to immediately derive the hyperparameters of a larger-scale model, and have the larger-scale model attain good performance through training.
+
+In the current version of this blog post, I focus on studying hyperparameter transfer for a class of 'small' Transformer models.
+Specifically, I have been working on reproducing results from Dey et al. (2025), titled *Don't be lazy: CompleteP enables compute-efficient deep transformers*. 
+Currently, I have further narrowed my focus to studying depth-wise transfer, but I will subsequently add results on joint depth and width transfer. 
+For depth-wise transfer, Dey et. al. (2025) propose a neural network parameterization called CompleteP, which essentially says the following: scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still essentially the best learning rate at 128 layers. The common alternatives --- no depth scaling at all, or a $1/\sqrt L$ branch multiplier --- do not quite yield good hyperparameter transfer.
+
+I reproduced the paper's Fig. 2 (transfer at a fixed token horizon of 300M, the setting in which the theory most directly applies), its Fig. 3 (transfer at 20 tokens per parameter, a more realistic model scaling setting in which the theory does not directly apply but appears to hold up), and I also plotted various coordinate checks to make sure training proceeded stably across scales. So far, all my experiments are at width 256, with depth ranging from 2 to 128. I train on the FineWeb-Edu corpus instead of the paper's SlimPajama, as a way of verifying the paper's core results on a different natural language dataset.
 
 <!-- TODO(Shaunak): a sentence or two on why you care about this (scaling work, the theory side). -->
 
@@ -29,12 +42,15 @@ $$
 The exponent $\alpha$ names the scheme:
 
 - **SP/µP**, $\alpha = 0$: no depth control. (At fixed width, SP and µP are the same model, so the paper lumps them together.)
-- **$\alpha = 1/2$**: the $1/\sqrt L$ branch multiplier from earlier work on infinitely deep ResNets.
-- **CompleteP**, $\alpha = 1$.
+- **$\alpha = 1/2$**: the $1/\sqrt L$ branch multiplier from earlier work on infinitely deep ResNets. (You may think of the $1/\sqrt L$ multiplier as giving rise to a *Neural SDE* across depth.)
+- **CompleteP**, $\alpha = 1$: now the residual stream branch multiplier is $1/L$. (You may think of the $1/L$ multiplier as giving rise to a *Neural ODE* across depth.)
 
-Everything is written relative to a base model with 2 layers and width 256. At $L = 2$ all three schemes are literally the same network, so "tune the base, then transfer" means something precise.
+Everything is written relative to a base model with $L_{\text{base}}=2$ layers and width $N_{\text{base}}=256$. Thus, at $L = L_{\text{base}} = 2$ (and $N = N_{\text{base}} = 256$), all three parameterization schemes give rise to the same exact network, meaning that we can start to explore how the parameterizations begin to differ as we scale models from this base network.
 
-The other details follow the paper. Heads have a fixed size of 64, and attention scores use $q\cdot k/d_\text{head}$ (the µP scale) in every scheme. Sequences are 2048 tokens long, with the GPT-2 tokenizer. The base init scale is $\sigma = 0.02$. The optimizer is AdamW with $\beta = (0.9, 0.95)$ and $\epsilon = 10^{-16}$, with a linear warmup over the first 10% of steps (the paper caps it at 375M tokens, which never binds at our sizes) and then a linear decay to zero. Every run is scored on the same held-out 20M tokens of validation data. The "best" learning rate is simply the grid point with the lowest validation loss; I don't fit a curve.
+The other details follow the paper. Attention heads have a fixed size of 64 (and there are 4 attention heads), and attention scores use $q\cdot k/d_\text{head}$ (the µP scale) in every scheme. Individual training sequences are 2048 tokens long, with the GPT-2 tokenizer. The base init scale is $\sigma = 0.02$. 
+The optimizer is AdamW with $\beta = (0.9, 0.95)$ and $\epsilon = 10^{-16}$, with a linear warmup over the first 10% of steps and then a linear decay to zero. 
+Every run is scored on the same held-out 20M tokens of validation data. 
+In my subsequent numerical experiments, I sweep across various learning rates, at each scale, I identify the "best" learning rate as the one resulting in the lowest validation loss.
 
 ## What we want from a depth parameterization
 
