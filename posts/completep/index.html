@@ -1,2 +1,1231 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"></html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Shaunak Bhandarkar">
+<meta name="dcterms.date" content="2026-12-04">
+
+<title>Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP – hp_transfer_primer</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-d31a0c91b01e363be7b7a36e602e2c70.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../../index.html">
+    <span class="navbar-title">hp_transfer_primer</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../../index.html"> 
+<span class="menu-text">Posts</span></a>
+  </li>  
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/ShaunakTheHedgehog/hp_transfer_primer"> <i class="bi bi-github" role="img">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#the-setup-in-one-paragraph" id="toc-the-setup-in-one-paragraph" class="nav-link active" data-scroll-target="#the-setup-in-one-paragraph">The setup in one paragraph</a></li>
+  <li><a href="#what-we-want-from-a-depth-parameterization" id="toc-what-we-want-from-a-depth-parameterization" class="nav-link" data-scroll-target="#what-we-want-from-a-depth-parameterization">What we want from a depth parameterization</a>
+  <ul class="collapse">
+  <li><a href="#stable-initialization-requires-that-alpha-ge-12" id="toc-stable-initialization-requires-that-alpha-ge-12" class="nav-link" data-scroll-target="#stable-initialization-requires-that-alpha-ge-12">Stable initialization requires that <span class="math inline">\(\alpha \ge 1/2\)</span></a></li>
+  <li><a href="#each-block-doing-its-share-sets-the-learning-rates" id="toc-each-block-doing-its-share-sets-the-learning-rates" class="nav-link" data-scroll-target="#each-block-doing-its-share-sets-the-learning-rates">Each block doing its share sets the learning rates</a></li>
+  <li><a href="#a-depth-correction-for-biases-and-layernorm" id="toc-a-depth-correction-for-biases-and-layernorm" class="nav-link" data-scroll-target="#a-depth-correction-for-biases-and-layernorm">A depth correction for biases and LayerNorm</a></li>
+  <li><a href="#laziness-and-why-only-alpha-1-is-complete" id="toc-laziness-and-why-only-alpha-1-is-complete" class="nav-link" data-scroll-target="#laziness-and-why-only-alpha-1-is-complete">Laziness, and why only <span class="math inline">\(\alpha = 1\)</span> is “complete”</a></li>
+  <li><a href="#weight-decay-and-adams-ε" id="toc-weight-decay-and-adams-ε" class="nav-link" data-scroll-target="#weight-decay-and-adams-ε">Weight decay and Adam’s ε</a></li>
+  </ul></li>
+  <li><a href="#the-parameterization-table" id="toc-the-parameterization-table" class="nav-link" data-scroll-target="#the-parameterization-table">The parameterization table</a></li>
+  <li><a href="#checking-the-scaling-before-training-coordinate-checks" id="toc-checking-the-scaling-before-training-coordinate-checks" class="nav-link" data-scroll-target="#checking-the-scaling-before-training-coordinate-checks">Checking the scaling before training: coordinate checks</a></li>
+  <li><a href="#result-1-learning-rate-transfer-at-fixed-tokens-fig.-2-top" id="toc-result-1-learning-rate-transfer-at-fixed-tokens-fig.-2-top" class="nav-link" data-scroll-target="#result-1-learning-rate-transfer-at-fixed-tokens-fig.-2-top">Result 1: learning-rate transfer at fixed tokens (Fig. 2, top)</a></li>
+  <li><a href="#result-2-init-scale-transfer-fig.-2-bottom" id="toc-result-2-init-scale-transfer-fig.-2-bottom" class="nav-link" data-scroll-target="#result-2-init-scale-transfer-fig.-2-bottom">Result 2: init-scale transfer (Fig. 2, bottom)</a></li>
+  <li><a href="#result-3-learning-rate-transfer-at-20-tokens-per-parameter-fig.-3" id="toc-result-3-learning-rate-transfer-at-20-tokens-per-parameter-fig.-3" class="nav-link" data-scroll-target="#result-3-learning-rate-transfer-at-20-tokens-per-parameter-fig.-3">Result 3: learning-rate transfer at 20 tokens per parameter (Fig. 3)</a></li>
+  <li><a href="#in-the-constant-tokens-per-parameter-tpp-setting-how-should-criticaloptimal-batch-size-be-chosen" id="toc-in-the-constant-tokens-per-parameter-tpp-setting-how-should-criticaloptimal-batch-size-be-chosen" class="nav-link" data-scroll-target="#in-the-constant-tokens-per-parameter-tpp-setting-how-should-criticaloptimal-batch-size-be-chosen">In the constant tokens per parameter (TPP) setting, how should critical/optimal batch size be chosen?</a></li>
+  <li><a href="#takeaways-so-far" id="toc-takeaways-so-far" class="nav-link" data-scroll-target="#takeaways-so-far">Takeaways so far</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content page-columns page-full" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP</h1>
+<p class="subtitle lead">A primer on depth-wise hyperparameter transfer in Transformer models</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">hyperparameter transfer</div>
+    <div class="quarto-category">depth</div>
+    <div class="quarto-category">CompleteP</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    <div>
+    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-contents">
+             <p>Shaunak Bhandarkar </p>
+          </div>
+  </div>
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">December 4, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>In modern AI settings, compute is precious. Imagine that you have a large but fixed compute budget and are tasked with training a massive AI model within that budget. At the scale of today’s frontier models, you simply cannot afford to spend compute on tuning the hyperparameters of the big model. It would be much better to know how to set the hyperparameters of the large model <em>a priori</em> and use the compute budget on training a single model that ends up performing well. One way to achieve this is to use <strong>hyperparameter transfer</strong>: tune the hyperparameters of a small model and use them to immediately pin down good hyperparameters for a scaled-up, large model.</p>
+<p>Whether there is good transfer ultimately depends on how you <em>parameterize</em> the network: how the initial weight scales, the per-layer learning rates, and the forward multipliers change as the model grows. The idea of hyperparameter transfer goes back to the <span class="math inline">\(\mu\)</span>P parameterization (Yang et al., 2022), which enables good transfer of learning rate across scaling the model <strong>width</strong>. Numerous subsequent papers have extended hyperparameter transfer across scaling <strong>depth</strong> (Bordelon et al., 2023) as well as to modern Transformer architectures in which width and depth are jointly scaled (Dey et al., 2025; Mlodozeniec et al., 2025; Jiang et al., 2026).</p>
+<p>At the core of hyperparameter transfer is the following philosophy. If you find a good <em>parameterization</em> for a neural network architecture — a set of specifications for how activations, initial weights, and optimization-related hyperparameters in a neural network ought to be scaled (with width, depth, etc.) — the model trains stably (i.e.&nbsp;activations and gradients do not blow up or vanish) and trains well (each set of weights learns nontrivially). Mathematically, we can imagine that such a model has some infinite size limit (e.g.&nbsp;as width, depth, etc. are taken to infinity), meaning that any finite-size model with this parameterization may be viewed as a slight perturbation of an idealized learning system, namely the infinite-size limiting model. Furthermore, because finite-size models tend to this idealized limit as they are scaled up, we expect model hyperparameters and performance to behave predictably across scale. In particular, we ought to be able to tune the hyperparameters of a small model well, use them to immediately derive the hyperparameters of a larger-scale model, and have the larger-scale model attain good performance through training.</p>
+<p>In the current version of this blog post, I focus on studying hyperparameter transfer for a class of ‘small’ Transformer models. Specifically, I have been working on reproducing results from Dey et al.&nbsp;(2025), titled <em>Don’t be lazy: CompleteP enables compute-efficient deep transformers</em>. Currently, I have further narrowed my focus to studying depth-wise transfer, but I will subsequently add results on joint depth and width transfer. For depth-wise transfer, Dey et al.&nbsp;(2025) propose a neural network parameterization called CompleteP, which essentially says the following: scale each residual branch by <span class="math inline">\(1/L\)</span>, make a few matching changes to learning rates, and the best learning rate at 2 layers is still essentially the best learning rate at 128 layers. The common alternatives — no depth scaling at all, or a <span class="math inline">\(1/\sqrt L\)</span> branch multiplier — do not quite yield good hyperparameter transfer.</p>
+<p>I reproduced the paper’s Fig. 2 (transfer at a fixed token horizon of 300M, the setting in which the theory most directly applies), its Fig. 3 (transfer at 20 tokens per parameter, a more realistic model scaling setting in which the theory does not directly apply but appears to hold up), and I also plotted various coordinate checks to make sure training proceeded stably across scales. So far, all my experiments are at width 256, with depth ranging from 2 to 128. I train on the FineWeb-Edu corpus instead of the paper’s SlimPajama, as a way of verifying the paper’s core results on a different natural language dataset.</p>
+<section id="the-setup-in-one-paragraph" class="level2">
+<h2 class="anchored" data-anchor-id="the-setup-in-one-paragraph">The setup in one paragraph</h2>
+<p>Dey et al.&nbsp;(2025) study a GPT-style transformer with pre-LayerNorm blocks, attention with ALiBi in place of position embeddings, a ReLU² MLP, untied input and output embeddings. Each layer adds two <em>residual branches</em> (1 – multi-head attention, 2 – MLP) to a running vector <span class="math inline">\(h\)</span>:</p>
+<p><span class="math display">\[
+h^{\ell+1} = h^\ell + m_L^{-\alpha}\, \mathcal F_\ell\big(\mathrm{LN}(h^\ell)\big), \qquad m_L = L / L_\text{base},\ L_\text{base} = 2 .
+\]</span></p>
+<p>The exponent <span class="math inline">\(\alpha\)</span> names the scheme:</p>
+<ul>
+<li><strong>SP/µP</strong>, <span class="math inline">\(\alpha = 0\)</span>: no depth control. (At fixed width, SP and µP are the same model, so the paper lumps them together.)</li>
+<li><strong><span class="math inline">\(\alpha = 1/2\)</span></strong>: the <span class="math inline">\(1/\sqrt L\)</span> branch multiplier from earlier work on infinitely deep ResNets. (You may think of the <span class="math inline">\(1/\sqrt L\)</span> multiplier as giving rise to a <em>Neural SDE</em> across depth.)</li>
+<li><strong>CompleteP</strong>, <span class="math inline">\(\alpha = 1\)</span>: now the residual branch multiplier is <span class="math inline">\(1/L\)</span>. (You may think of the <span class="math inline">\(1/L\)</span> multiplier as giving rise to a <em>Neural ODE</em> across depth.)</li>
+</ul>
+<p>Everything is written relative to a base model with <span class="math inline">\(L_{\text{base}}=2\)</span> layers and width <span class="math inline">\(N_{\text{base}}=256\)</span>. Thus, at <span class="math inline">\(L = L_{\text{base}} = 2\)</span> (and <span class="math inline">\(N = N_{\text{base}} = 256\)</span>), all three parameterization schemes give rise to the same exact network, meaning that we can start to explore how the parameterizations begin to differ as we scale models from this base network.</p>
+<p>The other details follow the paper. Attention heads have a fixed size of 64 (and there are 4 attention heads), and attention scores use <span class="math inline">\(q\cdot k/d_\text{head}\)</span> (the µP scale) in every scheme. Individual training sequences are 2048 tokens long, with the GPT-2 tokenizer. The base init scale is <span class="math inline">\(\sigma = 0.02\)</span>. The optimizer is AdamW with <span class="math inline">\(\beta = (0.9, 0.95)\)</span> and <span class="math inline">\(\epsilon = 10^{-16}\)</span>, with a linear warmup over the first 10% of steps and then a linear decay to zero. Every run is scored on the same held-out 20M tokens of validation data. In my subsequent numerical experiments, I sweep across various learning rates and, at each scale, I identify the “best” learning rate as the one resulting in the lowest validation loss.</p>
+</section>
+<section id="what-we-want-from-a-depth-parameterization" class="level2">
+<h2 class="anchored" data-anchor-id="what-we-want-from-a-depth-parameterization">What we want from a depth parameterization</h2>
+<p>The paper’s argument starts from a short list of things that should stay true as <span class="math inline">\(L\)</span> grows. Because the residual stream activations build on the activations of previous layers, we must ensure that each residual layer contributes just the right amount (not more and not less) to learning, so that the combined contribution across all layers adds up to a meaningful <span class="math inline">\(\Theta(1)\)</span> change in the output.</p>
+<ol type="1">
+<li><strong>Stable at init.</strong> The residual stream has <span class="math inline">\(\Theta(1)\)</span> entries at every depth, before any training.</li>
+<li><strong>Order-one change in the output.</strong> Training moves the logits by a <span class="math inline">\(\Theta(1)\)</span> amount (and not more or less) as the model grows.</li>
+<li><strong>Each block does its share.</strong> One training step on block <span class="math inline">\(\ell\)</span> moves the residual stream by <span class="math inline">\(\Theta(1/L)\)</span> per coordinate. Summed over <span class="math inline">\(L\)</span> blocks, the stream moves by <span class="math inline">\(\Theta(1)\)</span>. No block is frozen and no block dominates.</li>
+<li><strong>Complete (non-lazy) feature learning.</strong> Each block remains truly nonlinear in its own weights as depth is scaled. This is the paper’s new requirement, and it avoids a situation where certain layers have <em>lazy</em> weights (akin to those in the neural tangent kernel regime).</li>
+<li><strong>Stable as <span class="math inline">\(L\to\infty\)</span>.</strong> The total change of the residual stream over training stays bounded as depth grows.</li>
+</ol>
+<p>Desiderata 1 to 3 and 5 can be satisfied by more than <span class="math inline">\(\alpha \in [0.5, 1]\)</span>. Desideratum 4 is what picks out <span class="math inline">\(\alpha = 1\)</span>.</p>
+<section id="stable-initialization-requires-that-alpha-ge-12" class="level3">
+<h3 class="anchored" data-anchor-id="stable-initialization-requires-that-alpha-ge-12">Stable initialization requires that <span class="math inline">\(\alpha \ge 1/2\)</span></h3>
+<p>At initialization, each branch adds a fresh random vector to the stream. With pre-layer normalization (pre-LN), every branch sees a normalized input, so each one contributes an order-one vector times <span class="math inline">\(L^{-\alpha}\)</span>. Independent vectors add up like a random walk, so after <span class="math inline">\(L\)</span> blocks the stream has picked up variance <span class="math inline">\(L \cdot L^{-2\alpha}\)</span>. That stays bounded only if <span class="math inline">\(\alpha \ge 1/2\)</span>.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-1-contents" aria-controls="callout-1" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Derivation: the variance recursion
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-1" class="callout-1-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p>Start with the residual branch equation <span class="math display">\[
+h^{\ell+1} = h^\ell + m_L^{-\alpha}\, \mathcal F_\ell\big(\mathrm{LN}(h^\ell)\big).
+\]</span></p>
+<p>Let <span class="math inline">\(H^\ell = \tfrac1N\|h^\ell\|^2\)</span>. At initialization, the multi-head attention (MHA) or MLP output is independent of <span class="math inline">\(h^\ell\)</span>, so the cross term averages out and</p>
+<p><span class="math display">\[
+H^{\ell+1} = H^\ell + L^{-2\alpha}\,\tfrac1N\|\mathcal F_\ell(\mathrm{LN}(h^\ell))\|^2 = H^\ell + L^{-2\alpha}\,\Theta(1).
+\]</span></p>
+<p>Summing over <span class="math inline">\(L\)</span> blocks, <span class="math inline">\(H^L = H^0 + \Theta(L^{1-2\alpha})\)</span>. For SP/µP (<span class="math inline">\(\alpha = 0\)</span>) the stream’s variance grows linearly with depth, like a random walk. The final LayerNorm rescales it before the output, so the logits are fine, but the stream itself is no longer <span class="math inline">\(\Theta(1)\)</span>. For <span class="math inline">\(\alpha \ge 1/2\)</span> it stays bounded.<a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p>
+</div>
+</div>
+</div>
+</section>
+<section id="each-block-doing-its-share-sets-the-learning-rates" class="level3">
+<h3 class="anchored" data-anchor-id="each-block-doing-its-share-sets-the-learning-rates">Each block doing its share sets the learning rates</h3>
+<p>This is where desideratum 3 turns into a learning rate. The question is simple: if I take one optimizer step on block <span class="math inline">\(\ell\)</span>, how far does the residual stream move? I want the answer to be <span class="math inline">\(1/L\)</span> per coordinate, and the learning rate is the only knob left to get it there.</p>
+<p>Throughout, “size per coordinate” of a vector <span class="math inline">\(v \in \mathbb R^N\)</span> means its root-mean-square entry, <span class="math inline">\(\|v\|_2/\sqrt N\)</span>. To keep the algebra short, take a block with a single hidden matrix,</p>
+<p><span class="math display">\[
+h^{\ell+1} = h^\ell + L^{-\alpha}\, W^\ell x^\ell,
+\]</span></p>
+<p>where <span class="math inline">\(x^\ell\)</span> is whatever the matrix reads (for the first MLP matrix, just <span class="math inline">\(\mathrm{LN}(h^\ell)\)</span>). It has entries of size <span class="math inline">\(\Theta(1)\)</span>, because pre-LN makes sure of that. The argument has three steps.</p>
+<p><strong>Step 1: Adam fixes the size of each entry of the update.</strong> Adam divides the gradient by a running estimate of its own magnitude, so every entry of the update has size about <span class="math inline">\(\eta\)</span>, however large or small the raw gradient is. The cleanest stand-in, and the one the paper uses (App. C.2), is sign descent. The gradient of the loss with respect to <span class="math inline">\(W^\ell\)</span> is proportional to the outer product <span class="math inline">\(g^{\ell+1} (x^\ell)^\top\)</span> (the multiplier <span class="math inline">\(L^{-\alpha}\)</span> is a positive constant and doesn’t change signs), where <span class="math inline">\(g^{\ell+1} = \partial \mathcal L / \partial h^{\ell+1}\)</span> is the backward signal, so</p>
+<p><span class="math display">\[
+\Delta W^\ell_{ij} = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big)\, \mathrm{sign}\big(x^\ell_j\big).
+\]</span></p>
+<p><strong>Step 2: the update is aligned with its own input, so its effect grows like <span class="math inline">\(N\)</span>.</strong> Apply the update to the same input it was computed from:</p>
+<p><span class="math display">\[
+\big(\Delta W^\ell x^\ell\big)_i = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big) \sum_{j=1}^{N} \mathrm{sign}\big(x^\ell_j\big)\, x^\ell_j = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big) \sum_{j=1}^{N} |x^\ell_j| .
+\]</span></p>
+<p>Every term in the sum is positive, so nothing cancels: the sum is about <span class="math inline">\(N\)</span> times a typical <span class="math inline">\(|x_j|\)</span>, and the output has size <span class="math inline">\(\Theta(N\eta)\)</span> per coordinate. Compare a random matrix with entries of the same size, where the terms have random signs and the sum only grows like <span class="math inline">\(\sqrt N\)</span>. This “<span class="math inline">\(N\)</span>, not <span class="math inline">\(\sqrt N\)</span>” is the same fact that drives µP in width.</p>
+<p><strong>Step 3: match the target.</strong> After the branch multiplier, one step on block <span class="math inline">\(\ell\)</span> moves the stream by</p>
+<p><span class="math display">\[
+\underbrace{L^{-\alpha}}_{\text{multiplier}} \cdot \underbrace{N\eta_\ell}_{\text{aligned sum}} \overset{!}{=} \frac{1}{L}
+\quad\Longrightarrow\quad
+\eta_\ell \propto N^{-1} L^{\alpha - 1}.
+\]</span></p>
+<p>Written relative to the base model, this is</p>
+<p><span class="math display">\[
+\eta_\ell = \eta_\text{base}\; m_N^{-1}\, m_L^{\alpha - 1}.
+\]</span></p>
+<p>That is the hidden learning rate in the paper’s Table 1 (its Eq. 18). The <span class="math inline">\(m_N^{-1}\)</span> cancels the <span class="math inline">\(N\)</span> from Step 2, and the depth factor splits the <span class="math inline">\(1/L\)</span> between the multiplier and the learning rate:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>scheme</th>
+<th>multiplier <span class="math inline">\(L^{-\alpha}\)</span></th>
+<th>depth factor in the hidden LR</th>
+<th>stream move per block</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>SP/µP</td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(1\)</span> (the rule would ask for <span class="math inline">\(L^{-1}\)</span>, but SP/µP has no depth correction)</td>
+<td><span class="math inline">\(\Theta(1)\)</span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\(\alpha = 1/2\)</span></td>
+<td><span class="math inline">\(L^{-1/2}\)</span></td>
+<td><span class="math inline">\(L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\Theta(1/L)\)</span></td>
+</tr>
+<tr class="odd">
+<td>CompleteP, <span class="math inline">\(\alpha = 1\)</span></td>
+<td><span class="math inline">\(L^{-1}\)</span></td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(\Theta(1/L)\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>So for CompleteP the hidden learning rate is plain µP, with no depth factor at all, and the whole <span class="math inline">\(1/L\)</span> comes from the branch multiplier. For <span class="math inline">\(\alpha = 1/2\)</span> the multiplier supplies only <span class="math inline">\(L^{-1/2}\)</span>, and the learning rate has to supply the other <span class="math inline">\(L^{-1/2}\)</span>. For SP/µP nothing supplies it, so each block moves the stream by order one.</p>
+<p>A real block has more than one matrix (Q, K, V and the output projection in attention, two matrices in the MLP). The same count applies to each of them, since each one reads an input with <span class="math inline">\(\Theta(1)\)</span> entries and the rest of the block passes its change on with an order-one gain.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-2-contents" aria-controls="callout-2" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Derivation: why <span class="math inline">\(L\)</span> shares of size <span class="math inline">\(1/L\)</span> add up to order one
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-2" class="callout-2-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p>Steps 1 to 3 fix what <em>one</em> block does. Desiderata 2 and 5 are about all of them together: the final stream <span class="math inline">\(h^L\)</span> should move by <span class="math inline">\(\Theta(1)\)</span>, not more and not less. To first order, the change in <span class="math inline">\(h^L\)</span> after one step is the sum of what each block contributes,</p>
+<p><span class="math display">\[
+\Delta h^L \approx \sum_{\ell=1}^{L} L^{-\alpha}\, \Delta W^\ell x^\ell, \qquad \text{each term of size } \Theta(1/L).
+\]</span></p>
+<p>How big the sum is depends on whether the terms point in the same direction:</p>
+<ul>
+<li><strong>Aligned:</strong> <span class="math inline">\(L\)</span> terms of size <span class="math inline">\(1/L\)</span> add to <span class="math inline">\(L \cdot \tfrac1L = \Theta(1)\)</span>.</li>
+<li><strong>Independent:</strong> they add like a random walk, to <span class="math inline">\(\sqrt L \cdot \tfrac1L = L^{-1/2}\)</span>, and deep models would barely learn.</li>
+</ul>
+<p>They are aligned. By Step 1, block <span class="math inline">\(\ell\)</span>’s contribution points along <span class="math inline">\(-\mathrm{sign}(g^{\ell+1})\)</span>, so the question is whether the backward signals at different depths agree. The chain rule through the residual connection gives (the paper’s Eq. 12)</p>
+<p><span class="math display">\[
+g^\ell = g^{\ell+1} + L^{-\alpha}\, \big(\text{this block's own backward term}\big).
+\]</span></p>
+<p>The identity part of the residual connection passes the backward signal down unchanged, and each block only adds a small correction to it. So <span class="math inline">\(g^\ell\)</span> at every depth is close to the signal arriving from the output, every block pushes the stream in roughly the same direction, and the shares add up coherently.</p>
+<p>Two caveats. This is the paper’s heuristic, not a proof: it says the per-block terms are “strongly correlated across layers” and doesn’t derive how strongly. And the paper states this condition (its Desideratum 2, my number 3) with a squared norm, <span class="math inline">\(\tfrac1N\|\Delta h\|^2 \in \Theta(1/L)\)</span>. Its own derivation (App. C.2), its learning-rate rule and its toy model all use the per-coordinate size <span class="math inline">\(\Theta(1/L)\)</span>, which is what I use here.</p>
+<p>For SP/µP the same alignment works against you: <span class="math inline">\(L\)</span> aligned blocks that each move the stream by <span class="math inline">\(\Theta(1)\)</span> add up to <span class="math inline">\(\Theta(L)\)</span>. That growth is what the coordinate check below shows.</p>
+</div>
+</div>
+</div>
+</section>
+<section id="a-depth-correction-for-biases-and-layernorm" class="level3">
+<h3 class="anchored" data-anchor-id="a-depth-correction-for-biases-and-layernorm">A depth correction for biases and LayerNorm</h3>
+<p>Biases and LayerNorm gains inside each block get the same depth factor as the weights, but no width factor. The derivation is the weight one with the sum over <span class="math inline">\(N\)</span> taken out. Add a bias to the toy block:</p>
+<p><span class="math display">\[
+h^{\ell+1} = h^\ell + L^{-\alpha}\big(W^\ell x^\ell + b^\ell\big).
+\]</span></p>
+<p>Under sign descent, one step moves every coordinate of <span class="math inline">\(b^\ell\)</span> by <span class="math inline">\(\eta_b\)</span>. A bias has no input to sum over, so the stream moves by <span class="math inline">\(L^{-\alpha}\eta_b\)</span> per coordinate. Asking for the block’s share of <span class="math inline">\(1/L\)</span>:</p>
+<p><span class="math display">\[
+L^{-\alpha}\,\eta_b \overset{!}{=} \frac1L
+\quad\Longrightarrow\quad
+\eta_b \propto L^{\alpha-1}.
+\]</span></p>
+<p>To get the form in the table, measure depth from the base model. If <span class="math inline">\(\eta_b = c\,L^{\alpha-1}\)</span> and the tuned value at <span class="math inline">\(L_\text{base}\)</span> is <span class="math inline">\(\eta_\text{base}\)</span>, then <span class="math inline">\(c = \eta_\text{base}L_\text{base}^{1-\alpha}\)</span>, so</p>
+<p><span class="math display">\[
+\eta_b = \eta_\text{base}\left(\frac{L}{L_\text{base}}\right)^{\alpha-1} = \eta_\text{base}\,m_L^{\alpha-1}.
+\]</span></p>
+<p>A LayerNorm gain gives the same count. The matrix reads <span class="math inline">\(x = \hat h\odot g\)</span>, where <span class="math inline">\(\hat h\)</span> is the normalized stream with <span class="math inline">\(\Theta(1)\)</span> entries, so a step of <span class="math inline">\(\eta_g\)</span> on <span class="math inline">\(g\)</span> changes <span class="math inline">\(x\)</span> by <span class="math inline">\(\Theta(\eta_g)\)</span> per coordinate. The matrix passes that on at order one, just as it passes on its <span class="math inline">\(\Theta(1)\)</span> input in the forward pass, and the multiplier scales it by <span class="math inline">\(L^{-\alpha}\)</span>. So <span class="math inline">\(\eta_g = \eta_\text{base}\,m_L^{\alpha-1}\)</span> too, and the same goes for the LayerNorm’s own bias.</p>
+<p>Earlier <span class="math inline">\(\alpha = 1/2\)</span> recipes, as Dey et al.&nbsp;read them, scaled only the weight learning rates. With biases and gains left at <span class="math inline">\(\eta_\text{base}\)</span>, each block moves the stream by <span class="math inline">\(L^{-1/2}\)</span> instead of <span class="math inline">\(1/L\)</span>, which adds up to <span class="math inline">\(\sqrt L\)</span> if the moves line up across blocks, as they do for the weights. The paper shows this in its coordinate check (App. B, Fig. 7, second column): the change in the activations grows with depth, and the correction fixes it (third column). For CompleteP the rule gives <span class="math inline">\(\eta_\text{base}\,m_L^0 = \eta_\text{base}\)</span>, so the corrected and uncorrected recipes are the same, and CompleteP can’t have this problem.</p>
+</section>
+<section id="laziness-and-why-only-alpha-1-is-complete" class="level3">
+<h3 class="anchored" data-anchor-id="laziness-and-why-only-alpha-1-is-complete">Laziness, and why only <span class="math inline">\(\alpha = 1\)</span> is “complete”</h3>
+<p>The requirement that each block exhibits nonlinear learning (i.e.&nbsp;distinct from learning in the neural tangent kernel regime) is what necessitates <span class="math inline">\(\alpha = 1\)</span> and distinguishes the CompleteP parameterization. To illustrate why <span class="math inline">\(\alpha = 1\)</span> is necessary to satisfy this desideratum, consider a toy block with two just weights in a row: <span class="math inline">\(h \mapsto h + L^{-\alpha} W_2 W_1 h\)</span>. One training step changes each weight by <span class="math inline">\(\Delta W = \Theta(L^{\alpha-1})\)</span> (from the learning rate <span class="math inline">\(\eta_\ell\)</span> above). The change in the block’s output has a part linear (the first term below) in the updates and a part quadratic in them (the second term below):</p>
+<p><span class="math display">\[
+\Delta h = L^{-\alpha}\Big(\underbrace{W_2 h\,\Delta W_1 + W_1 h\,\Delta W_2}_{\Theta(L^{\alpha-1})}\Big) + L^{-\alpha}\underbrace{h\,\Delta W_1 \Delta W_2}_{\Theta(L^{2\alpha-2})} .
+\]</span></p>
+<p>The total contribution arising from the linear term is (L^{-1}) and that of the quadratic term is <span class="math inline">\(\Theta(L^{\alpha-2})\)</span>; this is <span class="math inline">\(o(L^{-1})\)</span> if <span class="math inline">\(\alpha &lt; 1\)</span>. Moreover, for <span class="math inline">\(\alpha = 1\)</span>, the quadratic term contributes <span class="math inline">\(O(L^{-1})\)</span>, producing a genuinely nonlinear learning effect. For <span class="math inline">\(\alpha = 1/2\)</span>, the quadratic contribution is <span class="math inline">\(L^{-3/2}\)</span> and the linear contribution dominates. As a result, the network blocks become <strong>lazy</strong>, like neural network layers in the neural tangent kernel regime — even though the network as a whole still learns.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-3-contents" aria-controls="callout-3" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>How we measure laziness
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-3" class="callout-3-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p>After the first training step, take each layer (attention plus MLP, branch multipliers included) and hold its input fixed. Compare the true change in its output from its own update with the linearized change, computed around the weights before the update (a Jacobian-vector product). The ratio <span class="math inline">\(\|\Delta h - \Delta h^\text{lin}\| / \|\Delta h^\text{lin}\|\)</span> is the paper’s Eq. 4. Higher means less lazy. The <span class="math inline">\(k\)</span>-th order term of the expansion scales like <span class="math inline">\(L^{-\alpha}L^{k(\alpha-1)}\)</span>, so only <span class="math inline">\(\alpha = 1\)</span> keeps every order on the same footing.</p>
+</div>
+</div>
+</div>
+</section>
+<section id="weight-decay-and-adams-ε" class="level3">
+<h3 class="anchored" data-anchor-id="weight-decay-and-adams-ε">Weight decay and Adam’s ε</h3>
+<p>We may similarly extend our scaling principles to account for how weight decay and the <span class="math inline">\(\epsilon\)</span> parameter in the AdamW optimizer must scale with width and depth.</p>
+<p><strong>Weight decay.</strong> With decoupled decay, one AdamW step on a hidden matrix is <span class="math inline">\(\Delta W = -\eta_\ell\big(\mathrm{sign}(g\,x^\top) + \lambda W\big)\)</span>: the sign-descent step from before, plus a pull of every weight toward zero. What reaches the stream is <span class="math inline">\(\Delta W x\)</span>, which has two parts:</p>
+<p><span class="math display">\[
+\Delta W x = -\eta_\ell\,\underbrace{\mathrm{sign}(g)\textstyle\sum_j |x_j|}_{\Theta(N)} \;-\; \eta_\ell\lambda\,\underbrace{W x}_{\Theta(1)} .
+\]</span></p>
+<ul>
+<li><strong>The gradient part is <span class="math inline">\(\Theta(N)\)</span>.</strong> This is the aligned sum from Step 2: <span class="math inline">\(N\)</span> terms <span class="math inline">\(|x_j|\)</span>, all positive.</li>
+<li><strong>The decay part is <span class="math inline">\(\Theta(1)\)</span>.</strong> <span class="math inline">\(Wx\)</span> is just the matrix’s ordinary output, and the parameterization keeps that order one per coordinate. At initialization the entries of <span class="math inline">\(W\)</span> have variance <span class="math inline">\(\propto 1/N\)</span>, so <span class="math inline">\((Wx)_i = \sum_j W_{ij}x_j\)</span> is <span class="math inline">\(N\)</span> terms of size <span class="math inline">\(1/\sqrt N\)</span> with random signs, which add like a random walk to <span class="math inline">\(\sqrt N\cdot\tfrac{1}{\sqrt N} = \Theta(1)\)</span>. The learning-rate rule then keeps what training adds to <span class="math inline">\(W\)</span> from making <span class="math inline">\(Wx\)</span> bigger than order one.</li>
+</ul>
+<p>So decay is a fraction <span class="math inline">\(\lambda/N\)</span> of each step. At the base model, <span class="math inline">\(\lambda\)</span> is tuned, which fixes how hard decay pulls against learning. To keep that balance at every size, <span class="math inline">\(\lambda/N\)</span> has to stay fixed: <span class="math inline">\(\lambda = \lambda_\text{base}\,m_N\)</span>. Both terms in the above equation for <span class="math inline">\(\Delta W x\)</span> contain the same <span class="math inline">\(\eta_\ell\)</span>, which carries an <span class="math inline">\(L^{\alpha - 1}\)</span> scaling, and the same <span class="math inline">\(L^{-\alpha}\)</span> branch multiplier on the way into the residual stream. Thus, since the total contribution to each block ends up being <span class="math inline">\(\Theta(L^{-1})\)</span>, there is no need to add any further depth correction to <span class="math inline">\(\lambda\)</span>. (Note: in our current experiments, the width is fixed, and <span class="math inline">\(\lambda\)</span> has no depth correction, so <span class="math inline">\(\lambda\)</span> may be tuned on a small model and directly transferred to a large model.)</p>
+<p><strong>Adam’s ε.</strong> Per weight, Adam keeps a running average of the gradient, <span class="math inline">\(\bar g\)</span>, and of its square, <span class="math inline">\(\overline{g^2}\)</span>, and steps by</p>
+<p><span class="math display">\[
+\Delta w = -\eta\,\frac{\bar g}{\sqrt{\overline{g^2}} + \epsilon}.
+\]</span></p>
+<p>ε is only there to avoid dividing by zero, but it decides which regime Adam is in:</p>
+<ul>
+<li><strong>ε much smaller than the gradient.</strong> The fraction is <span class="math inline">\(\bar g/\sqrt{\overline{g^2}}\)</span>, a number between <span class="math inline">\(-1\)</span> and <span class="math inline">\(1\)</span> that doesn’t depend on how big the gradient is. The step is about <span class="math inline">\(\eta\)</span>. This is the sign-descent picture every derivation above uses.</li>
+<li><strong>ε much larger than the gradient.</strong> The fraction is <span class="math inline">\(\bar g/\epsilon\)</span>, so the step is <span class="math inline">\((\eta/\epsilon)\,\bar g\)</span>: plain SGD with learning rate <span class="math inline">\(\eta/\epsilon\)</span>. Now the step does depend on how big the gradient is, and the counting above no longer holds.</li>
+</ul>
+<p>Which regime you are in depends only on the ratio of ε to the gradient. Gradients change size with width and depth, so a fixed ε would put Adam in a different regime at different sizes. The fix is to scale ε with the gradient. For a hidden weight in a block, <span class="math inline">\(h^{\ell+1} = h^\ell + L^{-\alpha}W x\)</span> gives</p>
+<p><span class="math display">\[
+\frac{\partial\,\text{loss}}{\partial W_{ij}} = L^{-\alpha}\, g_i\, x_j ,
+\]</span></p>
+<p>with three factors: the multiplier <span class="math inline">\(L^{-\alpha}\)</span>, because <span class="math inline">\(W\)</span> sits behind it; the backward signal <span class="math inline">\(g_i\)</span>, which is <span class="math inline">\(\Theta(1/N)\)</span> under µP because of the <span class="math inline">\(1/m_N\)</span> on the output (Suite 1); and <span class="math inline">\(x_j = \Theta(1)\)</span>. So gradient entries scale like <span class="math inline">\(N^{-1}L^{-\alpha}\)</span>, and ε should too:</p>
+<p><span class="math display">\[
+\epsilon = \epsilon_\text{base}\,m_N^{-1}m_L^{-\alpha}.
+\]</span></p>
+<p>The embedding and unembedding have no <span class="math inline">\(L^{-\alpha}\)</span> in front of them, so they get only <span class="math inline">\(m_N^{-1}\)</span>.</p>
+<p>In practice this barely matters here. With <span class="math inline">\(\epsilon_\text{base} = 10^{-16}\)</span>, ε is many orders of magnitude below any real gradient, so Adam is in the sign-like regime at every size whether or not ε is scaled. (For completeness, we implement this scaling, just like Dey et al., 2025 do.)</p>
+</section>
+</section>
+<section id="the-parameterization-table" class="level2">
+<h2 class="anchored" data-anchor-id="the-parameterization-table">The parameterization table</h2>
+<p>Putting together all of the scalings that arose from our desiderata yields the CompleteP parameterization, as shown in the below table of possible parameterizations. Here <span class="math inline">\(m_N = N/256\)</span> and <span class="math inline">\(m_L = L/2\)</span>; <span class="math inline">\(\sigma, \eta, \lambda, \epsilon\)</span> are the values tuned at the base model. “Hidden” means every linear layer inside a block.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>SP</th>
+<th>µP</th>
+<th>α = 0.5</th>
+<th>CompleteP (α = 1)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Emb init var</td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+</tr>
+<tr class="even">
+<td>Hidden W init var</td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\sigma^2\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\sigma^2\, m_N^{-1}\)</span></td>
+</tr>
+<tr class="odd">
+<td>Unemb init var</td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+<td><span class="math inline">\(\sigma^2\)</span></td>
+</tr>
+<tr class="even">
+<td>Emb LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="odd">
+<td>Block-LN LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="even">
+<td>Hidden W LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\eta\, m_N^{-1}\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\eta\, m_N^{-1}\)</span></td>
+</tr>
+<tr class="odd">
+<td>Hidden bias LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="even">
+<td>Final-LN LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="odd">
+<td>Unemb LR</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="even">
+<td>Hidden W WD</td>
+<td><span class="math inline">\(\lambda\)</span></td>
+<td><span class="math inline">\(\lambda\, m_N\)</span></td>
+<td><span class="math inline">\(\lambda\, m_N\)</span></td>
+<td><span class="math inline">\(\lambda\, m_N\)</span></td>
+</tr>
+<tr class="odd">
+<td>Residual multiplier</td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(m_L^{-1}\)</span></td>
+</tr>
+<tr class="even">
+<td>Unemb forward multiplier</td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(m_N^{-1}\)</span></td>
+<td><span class="math inline">\(m_N^{-1}\)</span></td>
+<td><span class="math inline">\(m_N^{-1}\)</span></td>
+</tr>
+<tr class="odd">
+<td>Adam ε (blocks)</td>
+<td><span class="math inline">\(\epsilon\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\, m_L^{-1}\)</span></td>
+</tr>
+<tr class="even">
+<td>Adam ε (emb, unemb, final LN)</td>
+<td><span class="math inline">\(\epsilon\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_N^{-1}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>This table is generated from the same file the model code reads its multipliers from, so it can’t drift from what actually ran.</p>
+<p>In the depth experiments the width is fixed (<span class="math inline">\(m_N = 1\)</span>), so every width factor drops out. The schemes then differ in only three places:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>SP/µP</th>
+<th><span class="math inline">\(\alpha = 1/2\)</span></th>
+<th>CompleteP</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>residual multiplier</td>
+<td><span class="math inline">\(1\)</span></td>
+<td><span class="math inline">\(m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(m_L^{-1}\)</span></td>
+</tr>
+<tr class="even">
+<td>LR of hidden weights, biases, block LN</td>
+<td><span class="math inline">\(\eta\)</span></td>
+<td><span class="math inline">\(\eta\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\eta\)</span></td>
+</tr>
+<tr class="odd">
+<td>Adam ε in blocks</td>
+<td><span class="math inline">\(\epsilon\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_L^{-1/2}\)</span></td>
+<td><span class="math inline">\(\epsilon\, m_L^{-1}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>With the paper’s <span class="math inline">\(\epsilon = 10^{-16}\)</span>, the last row barely matters. So in these experiments <strong>CompleteP is SP/µP with a <span class="math inline">\(1/m_L\)</span> on each residual branch, and nothing else.</strong> Everything below comes from that one factor.</p>
+</section>
+<section id="checking-the-scaling-before-training-coordinate-checks" class="level2">
+<h2 class="anchored" data-anchor-id="checking-the-scaling-before-training-coordinate-checks">Checking the scaling before training: coordinate checks</h2>
+<p>Before spending GPU hours on transfer sweeps, it’s worth checking that the network actually behaves as the derivations predict. A coordinate check trains each depth for 10 steps at the same base learning rate and measures how much things moved. It isn’t a performance test. It checks scaling exponents: flat in <span class="math inline">\(L\)</span>, growing, or shrinking.</p>
+<div id="fig-coord" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coord-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="figs/F2A0_coord.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coord-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Coordinate check at steps 2 to 10 (lighter to darker); width 256, constant <span class="math inline">\(\eta = 2^{-8}\)</span>, batch 128, no weight decay, 3 seeds (band = min/max). Rows: change of the final residual stream since step 1 (the paper’s Fig. 7 quantity), the same change since init per coordinate, change of the logits since init, and the change of each MLP branch before its <span class="math inline">\(m_L^{-\alpha}\)</span> multiplier, averaged over blocks.
+</figcaption>
+</figure>
+</div>
+<p>These are the models of the Fig. 2 experiment below, with its batch size and no weight decay. The one difference is a constant learning rate, because ten steps into a real warmup nothing would have moved yet. The picture matches the paper’s Fig. 7:</p>
+<ul>
+<li><strong>SP/µP</strong> (left): the change in the final residual stream grows by about 60× from 2 to 256 layers. Every block moves the stream by order one, so the total grows with depth.</li>
+<li><strong><span class="math inline">\(\alpha = 1/2\)</span></strong> (middle): it shrinks with depth, by about 10×. Each MLP branch’s own change (bottom row, before the multiplier) falls by more than two orders of magnitude.</li>
+<li><strong>CompleteP</strong> (right): roughly flat at every step.</li>
+<li><strong>Logits</strong> (third row): roughly flat for all three. The final LayerNorm hides the residual stream’s scale from the output, which is why looking at logits alone would not have caught the problem.</li>
+</ul>
+<div id="fig-blocks" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-blocks-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="figs/F2A0_coord_blocks.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-blocks-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Measured after the first step. Top: <span class="math inline">\(L\)</span> times the RMS change of each layer’s output from its own update, with its input held fixed, against relative depth. Desideratum 3 says these curves should not depend on <span class="math inline">\(L\)</span> (the axis label uses the paper’s numbering, where this is desideratum 2). Bottom: laziness ratio (higher = less lazy), median over layers.
+</figcaption>
+</figure>
+</div>
+<p>The second figure tests desideratum 3 and laziness directly.</p>
+<ul>
+<li><strong>Top row.</strong> For <span class="math inline">\(\alpha = 1/2\)</span> the curves collapse onto one, so each layer does its <span class="math inline">\(1/L\)</span> share. CompleteP’s nearly collapse, drifting down by about a third between 2 and 256 layers (median 1.10 to 0.70). SP/µP’s climb with <span class="math inline">\(L\)</span>, to almost 300 at 256 layers: each layer does a full share instead of <span class="math inline">\(1/L\)</span> of one.</li>
+<li><strong>Bottom row.</strong> These plots show how <em>lazy</em> the residual blocks in the network are under each parameterization. CompleteP’s laziness ratio is flat at about 0.3 from 2 to 256 layers. For <span class="math inline">\(\alpha = 1/2\)</span> it falls steadily down to 0.02 at 256 layers. That is the “lazy” in the paper’s title, measured in a real transformer.</li>
+</ul>
+</section>
+<section id="result-1-learning-rate-transfer-at-fixed-tokens-fig.-2-top" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="result-1-learning-rate-transfer-at-fixed-tokens-fig.-2-top">Result 1: learning-rate transfer at fixed tokens (Fig. 2, top)</h2>
+<p>The first transfer experiment changes only depth. Every run sees the same 300M tokens, in 1144 steps of 128 sequences, with no weight decay and no gradient clipping. This is closest to the setting the theory talks about, which is why I did it before the paper’s Fig. 3. Fig. 3 changes the token count, batch size, number of steps and weight decay together with depth. If transfer failed here, the parameterization would be the problem; if it held here but failed in Fig. 3, the extra knobs would be the suspects. I swept <span class="math inline">\(\eta\)</span> over <span class="math inline">\(2^{-11}\)</span> to <span class="math inline">\(2^{-4}\)</span> at each depth, for each scheme: 152 runs, since the three schemes share the 2-layer model.</p>
+<div id="fig-eta" class="quarto-float quarto-figure quarto-figure-center anchored page-columns page-full">
+<figure class="quarto-float quarto-float-fig figure page-columns page-full">
+<div aria-describedby="fig-eta-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca" class="page-columns page-full">
+<img src="figs/F2eta_fig2_top.png" class="img-fluid figure-img column-page">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-eta-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Validation loss vs learning rate, one curve per depth (light = shallow, dark = deep). Stars mark each curve’s minimum; the dotted line is the best learning rate at <span class="math inline">\(L = 2\)</span>. Fourth panel: loss at the <span class="math inline">\(L = 2\)</span> optimum vs depth (dashed: at each depth’s own optimum). Fifth panel: best learning rate vs depth. One seed.
+</figcaption>
+</figure>
+</div>
+<ul>
+<li><strong>SP/µP</strong>: the optimum drifts down with depth, from <span class="math inline">\(2^{-7}\)</span> to <span class="math inline">\(2^{-9}\)</span>. Worse, the loss stops improving after 32 layers, even at each depth’s own best learning rate. At <span class="math inline">\(L = 2\)</span>’s best learning rate, the 128-layer model is far worse than the 8-layer one (4.72 vs 4.06).</li>
+<li><strong><span class="math inline">\(\alpha = 1/2\)</span></strong>: the optimum drifts up, from <span class="math inline">\(2^{-7}\)</span> to <span class="math inline">\(2^{-5}\)</span>. The scheme shrinks the hidden learning rate by <span class="math inline">\(L^{-1/2}\)</span>, and the deep models seem to want some of that back.</li>
+<li><strong>CompleteP</strong>: the curves are nested, with the optimum at <span class="math inline">\(2^{-7}\)</span> or <span class="math inline">\(2^{-8}\)</span> at every depth (neighboring grid points that are nearly tied). Loss keeps falling with depth, from 4.36 at 2 layers to 3.74 at 128. At <span class="math inline">\(L = 2\)</span>’s learning rate, the 128-layer model reaches 3.80, against 4.05 for <span class="math inline">\(\alpha = 1/2\)</span> and 4.72 for SP/µP.</li>
+</ul>
+<p>Our base optimum is <span class="math inline">\(2^{-7}\)</span>, one octave above the paper’s <span class="math inline">\(2^{-8}\)</span>. Different data (FineWeb-Edu vs SlimPajama) is the likely reason; what matters is how it moves with depth, and that matches the paper.</p>
+</section>
+<section id="result-2-init-scale-transfer-fig.-2-bottom" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="result-2-init-scale-transfer-fig.-2-bottom">Result 2: init-scale transfer (Fig. 2, bottom)</h2>
+<p>The same experiment with the init scale <span class="math inline">\(\sigma\)</span> on the x-axis, at a fixed <span class="math inline">\(\eta = 2^{-8}\)</span>.</p>
+<div id="fig-sigma" class="quarto-float quarto-figure quarto-figure-center anchored page-columns page-full">
+<figure class="quarto-float quarto-float-fig figure page-columns page-full">
+<div aria-describedby="fig-sigma-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca" class="page-columns page-full">
+<img src="figs/F2sigma_fig2_bottom.png" class="img-fluid figure-img column-page">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-sigma-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Validation loss vs init scale <span class="math inline">\(\sigma\)</span> (embedding, hidden and unembedding weights), at <span class="math inline">\(\eta = 2^{-8}\)</span>, 300M tokens, one seed. Panels as in the previous figure.
+</figcaption>
+</figure>
+</div>
+<p>CompleteP’s best <span class="math inline">\(\sigma\)</span> is <span class="math inline">\(2^{-6}\)</span> at every depth (at 8 layers <span class="math inline">\(2^{-5}\)</span> wins by 0.001 nats, a tie), and at <span class="math inline">\(\sigma = 2^{-6}\)</span> its loss falls from 4.38 to 3.76. SP/µP’s optimum drifts up to <span class="math inline">\(2^{-4}\)</span>, and its deep curves are jagged at small <span class="math inline">\(\sigma\)</span> (the 128-layer model at <span class="math inline">\(\sigma = 2^{-6}\)</span> ends at 5.21). The <span class="math inline">\(\alpha = 1/2\)</span> optimum drifts down, and its loss gets worse past 16 to 32 layers. Part of that is because <span class="math inline">\(\eta = 2^{-8}\)</span> is below its own optimal learning rate at depth.</p>
+</section>
+<section id="result-3-learning-rate-transfer-at-20-tokens-per-parameter-fig.-3" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="result-3-learning-rate-transfer-at-20-tokens-per-parameter-fig.-3">Result 3: learning-rate transfer at 20 tokens per parameter (Fig. 3)</h2>
+<p>The paper’s Fig. 3 is the more practical setting. Each depth trains on 20 tokens per parameter, so deeper models see more data (546M tokens at 2 layers, 2.5B at 128). The batch size grows with compute, following the paper’s own empirical fit (its Eq. 46): <span class="math inline">\(B = \max(32,\ 0.7857\,F^{0.1527} - 306.8)\)</span> sequences, where <span class="math inline">\(F\)</span> is the training FLOPs counted the paper’s way. That gives 32 sequences up to 8 layers, then 48, 88, 152 and 232 at 16, 32, 64 and 128 layers. Our FLOP count reproduces the batch sizes in the paper’s Table 5.</p>
+<p>Weight decay is on, and is set through its timescale. AdamW’s decay turns the weights into a moving average of recent updates. We fix that average’s memory as a fraction <span class="math inline">\(\tau\)</span> of training, which gives <span class="math inline">\(\lambda = 1/(\tau\,\eta\,\text{steps})\)</span>. Sweeping <span class="math inline">\(\eta\)</span> at fixed <span class="math inline">\(\tau\)</span> means <span class="math inline">\(\lambda\)</span> changes along the sweep, as in the paper. Gradients are clipped at norm 1.0 for every scheme, as in the authors’ code.</p>
+<p>Before the main sweep, I tuned <span class="math inline">\(\tau\)</span> at the 2-layer base model:</p>
+<div id="fig-tau" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-tau-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="figs/AT0_tau.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-tau-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Validation loss over <span class="math inline">\(\tau\)</span> and <span class="math inline">\(\eta\)</span> at <span class="math inline">\(L = 2\)</span> (Fig. 3 settings: 546M tokens, batch 32, gradient clipping at 1.0).
+</figcaption>
+</figure>
+</div>
+<p>The optimum is flat: any <span class="math inline">\(\tau\)</span> from 0.18 to 0.56 is within 0.01 nats of the best, and 0.1 is just outside. I picked <span class="math inline">\(\tau = 0.178\)</span> (the paper used 0.14). Weight decay only helps a little here; no decay is 0.014 nats behind. Very short memories (<span class="math inline">\(\tau \le 0.03\)</span>) hurt a lot. The best learning rate is <span class="math inline">\(2^{-7}\)</span> for every reasonable <span class="math inline">\(\tau\)</span> but one: at <span class="math inline">\(\tau = 0.1\)</span>, <span class="math inline">\(2^{-6}\)</span> wins by 0.0001 nats, which is a tie.</p>
+<p>Everything below uses <span class="math inline">\(\tau = 0.178\)</span>. I checked that this choice carries over to depth: at 16 and 32 layers, five values of <span class="math inline">\(\tau\)</span> from 0.056 to 0.56 at <span class="math inline">\(\eta = 2^{-7}\)</span> put the best <span class="math inline">\(\tau\)</span> at 0.178 or 0.316 for every scheme, and keeping 0.178 costs at most 0.004 nats. The coordinate check at these settings passes too, with the same picture as above.</p>
+<p>The sweep itself: 2 to 64 layers at all 8 learning rates (128 runs), then 128 layers at 4 learning rates per scheme (12 runs, about 12 A100-hours each). The 128-layer points were chosen before running them: the 2-layer optimum, plus a bracket around where each scheme’s trend over 8 to 64 layers said the optimum would be. A full 8-point sweep at 128 layers would have cost about 300 A100-hours on its own.</p>
+<div id="fig-fig3" class="quarto-float quarto-figure quarto-figure-center anchored page-columns page-full">
+<figure class="quarto-float quarto-float-fig figure page-columns page-full">
+<div aria-describedby="fig-fig3-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca" class="page-columns page-full">
+<img src="figs/fig3_final.png" class="img-fluid figure-img column-page">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-fig3-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;6: Validation loss vs learning rate at 20 tokens per parameter, one curve per depth (light = shallow, dark = deep); stars mark each curve’s minimum, the dotted line is the best learning rate at <span class="math inline">\(L = 2\)</span>. Fourth panel: loss at the <span class="math inline">\(L = 2\)</span> optimum vs depth (dashed: at each depth’s own optimum). Fifth panel: the same as a difference to CompleteP. Sixth panel: best learning rate vs depth. One seed; 128 layers has 4 learning rates per scheme.
+</figcaption>
+</figure>
+</div>
+<ul>
+<li><strong>CompleteP</strong>: the best learning rate is <span class="math inline">\(2^{-7}\)</span> at every depth from 2 to 128 layers. The one exception is 32 layers, where <span class="math inline">\(2^{-8}\)</span> wins by 0.0003 nats, a tie. Tune at 2 layers, train at 128, and you lose nothing. Loss falls from 4.08 to 3.14.</li>
+<li><strong>SP/µP</strong>: here the optimum also stays at <span class="math inline">\(2^{-7}\)</span>, unlike in Fig. 2, but that hides two problems. The curves get steeper on the high side: going one octave above the optimum costs 0.03 nats at 64 layers and 0.07 at 128 (CompleteP: 0.04 and 0.05), and four times above costs 0.21 at 64 layers. And the deep models are simply worse. At the shared learning rate, SP/µP is behind CompleteP by 0.03 nats at 64 layers and 0.06 at 128, and since its best learning rate is that same <span class="math inline">\(2^{-7}\)</span>, retuning doesn’t close the gap.</li>
+<li><strong><span class="math inline">\(\alpha = 1/2\)</span></strong>: the optimum drifts up again, from <span class="math inline">\(2^{-7}\)</span> at 2 layers to <span class="math inline">\(2^{-5}\)</span> at 64 and 128. At the 2-layer learning rate it ends 0.11 nats behind CompleteP at 128 layers. Retuned at each depth it does much better, but is still 0.02 nats behind. It also leans on gradient clipping more and more: about 5% of steps are clipped at 128 layers, against under 1% for CompleteP.</li>
+</ul>
+<p>So the paper’s Fig. 3 result holds on our data: with CompleteP the learning rate found at 2 layers is still the best one at 128 layers, and the deep model it gives is the best of the three.</p>
+<p><strong>Is the batch size right?</strong> Every run logs the gradient noise scale (McCandlish et al.&nbsp;2018), a rough proxy for the critical batch size, the point past which a bigger batch stops buying fewer steps. The paper’s batch rule was fitted on SlimPajama, so I wanted to see whether it suits FineWeb-Edu.</p>
+<div id="fig-noise" class="quarto-float quarto-figure quarto-figure-center anchored page-columns page-full">
+<figure class="quarto-float quarto-float-fig figure page-columns page-full">
+<div aria-describedby="fig-noise-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca" class="page-columns page-full">
+<img src="figs/A1_A3_noise.png" class="img-fluid figure-img column-page">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-noise-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;7: Left: critical-batch estimate from the gradient noise scale at <span class="math inline">\(\eta = 2^{-7}\)</span>, against the batch the paper’s rule gives (dashed). Middle: the noise scale over training for CompleteP; it grows as the loss falls. Right: fraction of steps where the gradient norm is clipped at 1.0.
+</figcaption>
+</figure>
+</div>
+<p>At 2 layers the two agree within a factor of 2 (about 15 sequences against a batch of 32). With depth they drift apart: for CompleteP at 128 layers the estimate is about 82 sequences, against a batch of 232, so the paper’s rule sits 2.8 times above it. That suggests we train the deep models at a larger batch than they need, spending tokens that a smaller batch would have turned into more steps. It doesn’t affect the transfer result, since every scheme gets the same batch, but it is the next thing I want to look at. Two caveats: the noise scale is only a proxy (the paper’s own measure needs the Hessian), and it is from one seed.</p>
+</section>
+<section id="in-the-constant-tokens-per-parameter-tpp-setting-how-should-criticaloptimal-batch-size-be-chosen" class="level2">
+<h2 class="anchored" data-anchor-id="in-the-constant-tokens-per-parameter-tpp-setting-how-should-criticaloptimal-batch-size-be-chosen">In the constant tokens per parameter (TPP) setting, how should critical/optimal batch size be chosen?</h2>
+<p>More on this soon!</p>
+</section>
+<section id="takeaways-so-far" class="level2">
+<h2 class="anchored" data-anchor-id="takeaways-so-far">Takeaways so far</h2>
+<ul>
+<li>One factor of <span class="math inline">\(1/L\)</span> on each residual branch enables learning rate and initialization scale transfer across depth (from 2 to 128 layers), at a fixed token budget. Moreover, the learning rate also transfers when tokens, batch size and weight decay grow with depth (i.e.&nbsp;in the 20 TPP “Chinchilla” setting).</li>
+<li>For the SP/µP and the <span class="math inline">\(\alpha = 0.5\)</span> parameterizations, we see (empirically) that optimally tuned learning rates and initialization scales tend to drift across scales. Moreover, without depth scaling (SP/µP) the best learning rate can look stable while the deep model quietly gets worse than one with the CompleteP parameterization.</li>
+<li>The <span class="math inline">\(1/\sqrt L\)</span> alternative controls the size of the updates but makes each block lazy, and its optimum drifts with depth.</li>
+<li>Coordinate checks catch all of this in a few GPU-minutes, before any long run!</li>
+</ul>
+<p><em>Code, configs and every result table are in the <a href="https://github.com/ShaunakTheHedgehog/hp_transfer_primer">repo</a>. Each figure can be rebuilt from <code>results/</code>.</em></p>
+
+
+</section>
+
+
+<div id="quarto-appendix" class="default"><section id="footnotes" class="footnotes footnotes-end-of-document" role="doc-endnotes"><h2 class="anchored quarto-appendix-heading">Footnotes</h2>
+
+<ol>
+<li id="fn1"><p>Without pre-LN, each block’s output scales with the stream it reads, so the growth compounds: <span class="math inline">\(H^L = H^0(1 + c\,L^{-2\alpha})^L\)</span>, which is exponential for <span class="math inline">\(\alpha = 0\)</span> and bounded for <span class="math inline">\(\alpha \ge 1/2\)</span>. This is the setting of the earlier infinite-depth ResNet work, where the <span class="math inline">\(1/\sqrt L\)</span> multiplier comes from.<a href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section></div></main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/shaunakthehedgehog\.github\.io\/hp_transfer_primer\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

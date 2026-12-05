@@ -86,9 +86,9 @@ ul.task-list li input[type="checkbox"] {
     }
 
     const options = {
-      valueNames: [{ data: ['index'] },{ data: ['categories'] },{ data: ['listing-date-sort'] },{ data: ['listing-file-modified-sort'] }],
+      valueNames: ['listing-date','listing-title','listing-author','listing-subtitle','listing-image','listing-description',{ data: ['index'] },{ data: ['categories'] },{ data: ['listing-date-sort'] },{ data: ['listing-file-modified-sort'] }],
       
-      searchColumns: [],
+      searchColumns: ["listing-date","listing-title","listing-author","listing-subtitle","listing-image","listing-description"],
     };
 
     window['quarto-listings'] = window['quarto-listings'] || {};
@@ -203,7 +203,35 @@ window.Quarto = {
 
 <div class="quarto-listing quarto-listing-container-default" id="listing-listing">
 <div class="list quarto-listing-default">
+<div class="quarto-post image-right" data-index="0" data-categories="aHlwZXJwYXJhbWV0ZXIlMjB0cmFuc2ZlciUyQ2RlcHRoJTJDQ29tcGxldGVQ" data-listing-date-sort="1796360400000" data-listing-file-modified-sort="1796502040644" data-listing-date-modified-sort="NaN" data-listing-reading-time-sort="30" data-listing-word-count-sort="5980">
+<div class="thumbnail"><a href="./posts/completep/index.html" class="no-external-icon">
 
+<p class="card-img-top"><img loading='lazy' src="posts/completep/figs/F2A0_coord.png"  class="thumbnail-image card-img"/></p>
+
+</a></div>
+<div class="body">
+<h3 class="no-anchor listing-title">
+<a href="./posts/completep/index.html" class="no-external-icon">Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP</a>
+</h3>
+<div class="listing-subtitle">
+<a href="./posts/completep/index.html" class="no-external-icon">A primer on depth-wise hyperparameter transfer in Transformer models</a>
+</div>
+<div class="listing-description">
+<a href="./posts/completep/index.html" class="no-external-icon">
+</a>
+</div>
+</div>
+<div class="metadata">
+<a href="./posts/completep/index.html" class="no-external-icon">
+<div class="listing-date">
+Dec 4, 2026
+</div>
+<div class="listing-author">
+Shaunak Bhandarkar
+</div>
+</a>
+</div>
+</div>
 </div>
 <div class="listing-no-matching d-none">No matching items</div>
 </div></main> <!-- /main -->
