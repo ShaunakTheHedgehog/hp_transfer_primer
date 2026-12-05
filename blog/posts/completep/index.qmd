@@ -3,7 +3,6 @@ title: "Tuning a 2-layer transformer, training a 128-layer one: replicating Comp
 subtitle: "A primer on depth-wise hyperparameter transfer in Transformer models"
 author: "Shaunak Bhandarkar"
 date: "2026-12-04"
-draft: true
 categories: [hyperparameter transfer, depth, CompleteP]
 ---
 

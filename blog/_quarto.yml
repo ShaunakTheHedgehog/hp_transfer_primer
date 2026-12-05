@@ -21,3 +21,4 @@ format:
     toc: true
     html-math-method: mathjax
     fig-align: center
+    strip-comments: true   # HTML comments in .qmd (TODOs, drafts) never reach the published page
