@@ -359,22 +359,17 @@ At 2 layers the two agree within a factor of 2 (about 15 sequences against a bat
 <!-- TODO(Shaunak): the batch-size question gets its own write-up; decide whether it stays here or moves there. -->
 <!-- TODO(Shaunak): at 32 layers some late-training noise-scale windows come out impossible (open point in the recipe notes, §13); worth a footnote once checked. -->
 
+## In the constant tokens per parameter (TPP) setting, how should critical/optimal batch size be chosen?
 
-## What's different from the paper
-
-- **Data.** FineWeb-Edu (GPT-2 tokenizer) instead of SlimPajama. Absolute losses aren't comparable to the paper's; the trends are.
-- **One seed** per point. The paper reports no seeds or error bars, and the authors' code uses one fixed seed. Neighboring learning rates that differ by less than about 0.01 nats are effectively tied, which explains CompleteP's $2^{-7}$/$2^{-8}$ zigzag.
-- **Gradient clipping.** The paper doesn't mention it; the authors' code clips at 1.0. I use no clipping for Fig. 2 and 1.0 for every scheme in Fig. 3.
-- **Learning-rate grid.** Wider than the paper's ($2^{-11}$ to $2^{-4}$), because some of $\alpha = 1/2$'s deep curves were still falling at the paper's right edge.
-- **Paper typos.** A few equations in the paper's appendix are inconsistent with its Table 1 (a stray square in desideratum 3, a sign in one learning-rate exponent, an old final-LayerNorm rule). The table and the authors' code agree with each other, and that's what I implemented.
+More on this soon! 
 
 ## Takeaways so far
 
 <!-- TODO(Shaunak): your own words. Candidates: -->
 
-- One factor of $1/L$ on each residual branch is enough to make the learning rate and init scale transfer from 2 to 128 layers, at a fixed token budget, and the learning rate also transfers when tokens, batch size and weight decay grow with depth.
-- Without depth scaling (SP/µP) the best learning rate can look stable while the deep model quietly gets worse: 0.06 nats behind CompleteP at 128 layers.
+- One factor of $1/L$ on each residual branch enables learning rate and initialization scale transfer across depth (from 2 to 128 layers), at a fixed token budget. Moreover, the learning rate also transfers when tokens, batch size and weight decay grow with depth (i.e. in the 20 TPP "Chinchilla" setting).
+- For the SP/µP and the $\alpha = 0.5$ parameterizations, we see (empirically) that optimally tuned learning rates and initialization scales tend to drift across scales. Moreover, without depth scaling (SP/µP) the best learning rate can look stable while the deep model quietly gets worse than one with the CompleteP parameterization.
 - The $1/\sqrt L$ alternative controls the size of the updates but makes each block lazy, and its optimum drifts with depth.
-- Coordinate checks catch all of this in a few GPU-minutes, before any long run.
+- Coordinate checks catch all of this in a few GPU-minutes, before any long run!
 
 *Code, configs and every result table are in the [repo](https://github.com/ShaunakTheHedgehog/hp_transfer_primer). Each figure can be rebuilt from `results/`.*
