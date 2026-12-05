@@ -7,33 +7,32 @@ draft: true
 categories: [hyperparameter transfer, depth, CompleteP]
 ---
 
-<!-- DRAFT written by Claude for Shaunak to rewrite. Numbers and figures are from our runs; the prose is a first
-pass. Places that need your own view are marked TODO. -->
-
 In modern AI settings, compute is precious. Imagine that you have a large but fixed compute budget and are tasked with training a massive AI model within that budget.
-At the scale of today's frontier models, you simply cannot afford to spend compute on tune the hyperparameters of the big model. It would be much better to know how to set the hyperparameters of the large model *a priori* and use the compute budget on training a single model that ends up performing well.
-One way to achieve this is to use **hyperparameter transfer**: tune the hyperparameters a small model and use them to immediately pin down good hyperparameters for a scaled-up, large model. 
+At the scale of today's frontier models, you simply cannot afford to spend compute on tuning the hyperparameters of the big model. It would be much better to know how to set the hyperparameters of the large model *a priori* and use the compute budget on training a single model that ends up performing well.
+One way to achieve this is to use **hyperparameter transfer**: tune the hyperparameters of a small model and use them to immediately pin down good hyperparameters for a scaled-up, large model. 
 
-Whether there is good transfer ultimately depends on how you parameterize the network: how the initial weight scales, the per-layer learning rates, and the forward multipliers change as the model grows. 
+Whether there is good transfer ultimately depends on how you *parameterize* the network: how the initial weight scales, the per-layer learning rates, and the forward multipliers change as the model grows. 
 The idea of hyperparameter transfer goes back to the $\mu$P parameterization (Yang et al., 2022), which enables good transfer of learning rate across scaling the model **width**. 
-Numerous subsequent papers have extended hyperparameter transfer across scaling depth (Bordelon et al., 2023) as well as to modern Transformer architectures in which width and depth are scaled (Dey et al., 2025; Mlodozeniec et al., 2025; Jiang et al., 2026).
+Numerous subsequent papers have extended hyperparameter transfer across scaling **depth** (Bordelon et al., 2023) as well as to modern Transformer architectures in which width and depth are jointly scaled (Dey et al., 2025; Mlodozeniec et al., 2025; Jiang et al., 2026).
 
-At the core of hyperparameter transfer is the following philosophy. If you find a good *parameterization* for a neural network architecture --- a set of specifications for how activations and initial weights in a neural network ought to be scaled (with width, depth, etc.) --- the model trains stably (i.e. activations and gradients do not blow up or vanish) and trains well (each set of weights learns nontrivially).
+At the core of hyperparameter transfer is the following philosophy. If you find a good *parameterization* for a neural network architecture --- a set of specifications for how activations, initial weights, and optimization-related hyperparameters in a neural network ought to be scaled (with width, depth, etc.) --- the model trains stably (i.e. activations and gradients do not blow up or vanish) and trains well (each set of weights learns nontrivially).
 Mathematically, we can imagine that such a model has some infinite size limit (e.g. as width, depth, etc. are taken to infinity), meaning that any finite-size model with this parameterization may be viewed as a slight perturbation of an idealized learning system, namely the infinite-size limiting model.
 Furthermore, because finite-size models tend to this idealized limit as they are scaled up, we expect model hyperparameters and performance to behave predictably across scale. In particular, we ought to be able to tune the hyperparameters of a small model well, use them to immediately derive the hyperparameters of a larger-scale model, and have the larger-scale model attain good performance through training.
 
 In the current version of this blog post, I focus on studying hyperparameter transfer for a class of 'small' Transformer models.
 Specifically, I have been working on reproducing results from Dey et al. (2025), titled *Don't be lazy: CompleteP enables compute-efficient deep transformers*. 
 Currently, I have further narrowed my focus to studying depth-wise transfer, but I will subsequently add results on joint depth and width transfer. 
-For depth-wise transfer, Dey et. al. (2025) propose a neural network parameterization called CompleteP, which essentially says the following: scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still essentially the best learning rate at 128 layers. The common alternatives --- no depth scaling at all, or a $1/\sqrt L$ branch multiplier --- do not quite yield good hyperparameter transfer.
+For depth-wise transfer, Dey et al. (2025) propose a neural network parameterization called CompleteP, which essentially says the following: scale each residual branch by $1/L$, make a few matching changes to learning rates, and the best learning rate at 2 layers is still essentially the best learning rate at 128 layers. The common alternatives --- no depth scaling at all, or a $1/\sqrt L$ branch multiplier --- do not quite yield good hyperparameter transfer.
 
-I reproduced the paper's Fig. 2 (transfer at a fixed token horizon of 300M, the setting in which the theory most directly applies), its Fig. 3 (transfer at 20 tokens per parameter, a more realistic model scaling setting in which the theory does not directly apply but appears to hold up), and I also plotted various coordinate checks to make sure training proceeded stably across scales. So far, all my experiments are at width 256, with depth ranging from 2 to 128. I train on the FineWeb-Edu corpus instead of the paper's SlimPajama, as a way of verifying the paper's core results on a different natural language dataset.
+I reproduced the paper's Fig. 2 (transfer at a fixed token horizon of 300M, the setting in which the theory most directly applies), its Fig. 3 (transfer at 20 tokens per parameter, a more realistic model scaling setting in which the theory does not directly apply but appears to hold up), and I also plotted various coordinate checks to make sure training proceeded stably across scales. 
+So far, all my experiments are at width 256, with depth ranging from 2 to 128. I train on the FineWeb-Edu corpus instead of the paper's SlimPajama, as a way of verifying the paper's core results on a different natural language dataset.
 
 <!-- TODO(Shaunak): a sentence or two on why you care about this (scaling work, the theory side). -->
 
 ## The setup in one paragraph
 
-The model is a GPT-style transformer: pre-LayerNorm blocks, attention with ALiBi in place of position embeddings, a ReLU² MLP, untied input and output embeddings. Each layer adds two residual branches to a running vector $h$, the residual stream:
+Dey et al. (2025) study a GPT-style transformer with pre-LayerNorm blocks, attention with ALiBi in place of position embeddings, a ReLU² MLP, untied input and output embeddings. 
+Each layer adds two *residual branches* (1 -- multi-head attention, 2 -- MLP) to a running vector $h$:
 
 $$
 h^{\ell+1} = h^\ell + m_L^{-\alpha}\, \mathcal F_\ell\big(\mathrm{LN}(h^\ell)\big), \qquad m_L = L / L_\text{base},\ L_\text{base} = 2 .
@@ -43,78 +42,170 @@ The exponent $\alpha$ names the scheme:
 
 - **SP/µP**, $\alpha = 0$: no depth control. (At fixed width, SP and µP are the same model, so the paper lumps them together.)
 - **$\alpha = 1/2$**: the $1/\sqrt L$ branch multiplier from earlier work on infinitely deep ResNets. (You may think of the $1/\sqrt L$ multiplier as giving rise to a *Neural SDE* across depth.)
-- **CompleteP**, $\alpha = 1$: now the residual stream branch multiplier is $1/L$. (You may think of the $1/L$ multiplier as giving rise to a *Neural ODE* across depth.)
+- **CompleteP**, $\alpha = 1$: now the residual branch multiplier is $1/L$. (You may think of the $1/L$ multiplier as giving rise to a *Neural ODE* across depth.)
 
 Everything is written relative to a base model with $L_{\text{base}}=2$ layers and width $N_{\text{base}}=256$. Thus, at $L = L_{\text{base}} = 2$ (and $N = N_{\text{base}} = 256$), all three parameterization schemes give rise to the same exact network, meaning that we can start to explore how the parameterizations begin to differ as we scale models from this base network.
 
 The other details follow the paper. Attention heads have a fixed size of 64 (and there are 4 attention heads), and attention scores use $q\cdot k/d_\text{head}$ (the µP scale) in every scheme. Individual training sequences are 2048 tokens long, with the GPT-2 tokenizer. The base init scale is $\sigma = 0.02$. 
 The optimizer is AdamW with $\beta = (0.9, 0.95)$ and $\epsilon = 10^{-16}$, with a linear warmup over the first 10% of steps and then a linear decay to zero. 
 Every run is scored on the same held-out 20M tokens of validation data. 
-In my subsequent numerical experiments, I sweep across various learning rates, at each scale, I identify the "best" learning rate as the one resulting in the lowest validation loss.
+In my subsequent numerical experiments, I sweep across various learning rates and, at each scale, I identify the "best" learning rate as the one resulting in the lowest validation loss.
 
 ## What we want from a depth parameterization
 
-The paper's argument starts from a short list of things that should stay true as $L$ grows. I find it easiest to think of the residual stream as having a fixed "budget" of change, which the blocks share.
+The paper's argument starts from a short list of things that should stay true as $L$ grows. 
+Because the residual stream activations build on the activations of previous layers, we must ensure that each residual layer contributes just the right amount (not more and not less) to learning, so that the combined contribution across all layers adds up to a meaningful $\Theta(1)$ change in the output.
 
-1. **Stable at init.** The residual stream has order-one entries at every depth, before any training.
-2. **Order-one change in the output.** Training moves the logits by a fixed amount, not more as the model grows.
+1. **Stable at init.** The residual stream has $\Theta(1)$ entries at every depth, before any training.
+2. **Order-one change in the output.** Training moves the logits by a $\Theta(1)$ amount (and not more or less) as the model grows.
 3. **Each block does its share.** One training step on block $\ell$ moves the residual stream by $\Theta(1/L)$ per coordinate. Summed over $L$ blocks, the stream moves by $\Theta(1)$. No block is frozen and no block dominates.
-4. **Complete (non-lazy) feature learning.** Each block stays as nonlinear in its own weights at 128 layers as it was at 2. This is the paper's new requirement.
+4. **Complete (non-lazy) feature learning.** Each block remains truly nonlinear in its own weights as depth is scaled. This is the paper's new requirement, and it avoids a situation where certain layers have *lazy* weights (akin to those in the neural tangent kernel regime).
 5. **Stable as $L\to\infty$.** The total change of the residual stream over training stays bounded as depth grows.
 
-Desiderata 1 to 3 and 5 can be satisfied by more than one $\alpha$. Desideratum 4 is what picks out $\alpha = 1$.
+Desiderata 1 to 3 and 5 can be satisfied by more than $\alpha \in [0.5, 1]$. Desideratum 4 is what picks out $\alpha = 1$.
 
-### Stable init needs $\alpha \ge 1/2$
+### Stable initialization requires that $\alpha \ge 1/2$
 
-At init each branch adds a fresh random vector to the stream. With pre-LN, every branch sees a normalized input, so each one contributes an order-one vector times $L^{-\alpha}$. Independent vectors add up like a random walk, so after $L$ blocks the stream has picked up variance $L \cdot L^{-2\alpha}$. That stays bounded only if $\alpha \ge 1/2$.
+At initialization, each branch adds a fresh random vector to the stream. With pre-layer normalization (pre-LN), every branch sees a normalized input, so each one contributes an order-one vector times $L^{-\alpha}$. Independent vectors add up like a random walk, so after $L$ blocks the stream has picked up variance $L \cdot L^{-2\alpha}$. That stays bounded only if $\alpha \ge 1/2$.
 
 ::: {.callout-note collapse="true"}
 ## Derivation: the variance recursion
 
-Let $H^\ell = \tfrac1N\|h^\ell\|^2$. At init the branch output is independent of $h^\ell$, so the cross term averages out and
+Start with the residual branch equation 
+$$
+h^{\ell+1} = h^\ell + m_L^{-\alpha}\, \mathcal F_\ell\big(\mathrm{LN}(h^\ell)\big).
+$$
+
+Let $H^\ell = \tfrac1N\|h^\ell\|^2$. At initialization, the multi-head attention (MHA) or MLP output is independent of $h^\ell$, so the cross term averages out and
 
 $$
 H^{\ell+1} = H^\ell + L^{-2\alpha}\,\tfrac1N\|\mathcal F_\ell(\mathrm{LN}(h^\ell))\|^2 = H^\ell + L^{-2\alpha}\,\Theta(1).
 $$
 
-Summing over $L$ blocks, $H^L = H^0 + \Theta(L^{1-2\alpha})$. For SP/µP ($\alpha = 0$) the stream variance grows linearly in depth. The final LayerNorm rescales it before the output, so the logits are fine, but each block's share of the stream shrinks like $L^{-1/2}$. Without pre-LN the growth is multiplicative, $\big(1 + c\,L^{-2\alpha}\big)^L$, and the conclusion is the same.
+Summing over $L$ blocks, $H^L = H^0 + \Theta(L^{1-2\alpha})$. 
+For SP/µP ($\alpha = 0$) the stream's variance grows linearly with depth, like a random walk. The final LayerNorm rescales it before the output, so the logits are fine, but the stream itself is no longer $\Theta(1)$. For $\alpha \ge 1/2$ it stays bounded.[^noln]
+
+[^noln]: Without pre-LN, each block's output scales with the stream it reads, so the growth compounds: $H^L = H^0(1 + c\,L^{-2\alpha})^L$, which is exponential for $\alpha = 0$ and bounded for $\alpha \ge 1/2$. This is the setting of the earlier infinite-depth ResNet work, where the $1/\sqrt L$ multiplier comes from.
 :::
 
 ### Each block doing its share sets the learning rates
 
-Under Adam, an update has entries of size $\eta$ whatever the gradient's size, so choosing the update size and choosing the learning rate are the same thing. A weight update in block $\ell$ is aligned with the activations it acts on, so its effect on the block's output is a coherent sum over $N$ coordinates, of size $N\eta$. After the branch multiplier, block $\ell$ moves the stream by $L^{-\alpha} N \eta_\ell$. Setting this to $1/L$ gives
+This is where desideratum 3 turns into a learning rate. The question is simple: if I take one optimizer step on block $\ell$, how far does the residual stream move? I want the answer to be $1/L$ per coordinate, and the learning rate is the only knob left to get it there.
+
+Throughout, "size per coordinate" of a vector $v \in \mathbb R^N$ means its root-mean-square entry, $\|v\|_2/\sqrt N$. To keep the algebra short, take a block with a single hidden matrix,
+
+$$
+h^{\ell+1} = h^\ell + L^{-\alpha}\, W^\ell x^\ell,
+$$
+
+where $x^\ell$ is whatever the matrix reads (for the first MLP matrix, just $\mathrm{LN}(h^\ell)$). It has entries of size $\Theta(1)$, because pre-LN makes sure of that. The argument has three steps.
+
+**Step 1: Adam fixes the size of each entry of the update.** Adam divides the gradient by a running estimate of its own magnitude, so every entry of the update has size about $\eta$, however large or small the raw gradient is. The cleanest stand-in, and the one the paper uses (App. C.2), is sign descent. The gradient of the loss with respect to $W^\ell$ is proportional to the outer product $g^{\ell+1} (x^\ell)^\top$ (the multiplier $L^{-\alpha}$ is a positive constant and doesn't change signs), where $g^{\ell+1} = \partial \mathcal L / \partial h^{\ell+1}$ is the backward signal, so
+
+$$
+\Delta W^\ell_{ij} = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big)\, \mathrm{sign}\big(x^\ell_j\big).
+$$
+
+**Step 2: the update is aligned with its own input, so its effect grows like $N$.** Apply the update to the same input it was computed from:
+
+$$
+\big(\Delta W^\ell x^\ell\big)_i = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big) \sum_{j=1}^{N} \mathrm{sign}\big(x^\ell_j\big)\, x^\ell_j = -\eta\, \mathrm{sign}\big(g^{\ell+1}_i\big) \sum_{j=1}^{N} |x^\ell_j| .
+$$
+
+Every term in the sum is positive, so nothing cancels: the sum is about $N$ times a typical $|x_j|$, and the output has size $\Theta(N\eta)$ per coordinate. Compare a random matrix with entries of the same size, where the terms have random signs and the sum only grows like $\sqrt N$. This "$N$, not $\sqrt N$" is the same fact that drives µP in width.
+
+**Step 3: match the target.** After the branch multiplier, one step on block $\ell$ moves the stream by
+
+$$
+\underbrace{L^{-\alpha}}_{\text{multiplier}} \cdot \underbrace{N\eta_\ell}_{\text{aligned sum}} \overset{!}{=} \frac{1}{L}
+\quad\Longrightarrow\quad
+\eta_\ell \propto N^{-1} L^{\alpha - 1}.
+$$
+
+Written relative to the base model, this is
 
 $$
 \eta_\ell = \eta_\text{base}\; m_N^{-1}\, m_L^{\alpha - 1}.
 $$
 
-For CompleteP the depth factor is $m_L^0 = 1$: the hidden learning rate is plain µP, and the $1/L$ comes entirely from the branch multiplier. For $\alpha = 1/2$ the hidden learning rate has to shrink like $L^{-1/2}$.
+That is the hidden learning rate in the paper's Table 1 (its Eq. 18). The $m_N^{-1}$ cancels the $N$ from Step 2, and the depth factor splits the $1/L$ between the multiplier and the learning rate:
+
+| scheme | multiplier $L^{-\alpha}$ | depth factor in the hidden LR | stream move per block |
+|---|---|---|---|
+| SP/µP | $1$ | $1$ (the rule would ask for $L^{-1}$, but SP/µP has no depth correction) | $\Theta(1)$ |
+| $\alpha = 1/2$ | $L^{-1/2}$ | $L^{-1/2}$ | $\Theta(1/L)$ |
+| CompleteP, $\alpha = 1$ | $L^{-1}$ | $1$ | $\Theta(1/L)$ |
+
+So for CompleteP the hidden learning rate is plain µP, with no depth factor at all, and the whole $1/L$ comes from the branch multiplier. For $\alpha = 1/2$ the multiplier supplies only $L^{-1/2}$, and the learning rate has to supply the other $L^{-1/2}$. For SP/µP nothing supplies it, so each block moves the stream by order one.
+
+A real block has more than one matrix (Q, K, V and the output projection in attention, two matrices in the MLP). The same count applies to each of them, since each one reads an input with $\Theta(1)$ entries and the rest of the block passes its change on with an order-one gain.
 
 ::: {.callout-note collapse="true"}
-## Derivation: why the $L$ shares add up to order one
+## Derivation: why $L$ shares of size $1/L$ add up to order one
 
-The per-block changes don't point in random directions. The backward signal reaches every block through the residual path almost unchanged, so the updates in different blocks are strongly correlated, and their effects on the final stream add coherently. $L$ aligned contributions of size $1/L$ give a total of order one, which is desideratum 5. Had they been independent, the total would be $L^{-1/2}$ and deep models would stop learning.
+Steps 1 to 3 fix what *one* block does. Desiderata 2 and 5 are about all of them together: the final stream $h^L$ should move by $\Theta(1)$, not more and not less. To first order, the change in $h^L$ after one step is the sum of what each block contributes,
 
-For SP/µP, each block moves the stream by order one, so the total grows like $L$. That growth is what the coordinate check below shows.
+$$
+\Delta h^L \approx \sum_{\ell=1}^{L} L^{-\alpha}\, \Delta W^\ell x^\ell, \qquad \text{each term of size } \Theta(1/L).
+$$
+
+How big the sum is depends on whether the terms point in the same direction:
+
+- **Aligned:** $L$ terms of size $1/L$ add to $L \cdot \tfrac1L = \Theta(1)$.
+- **Independent:** they add like a random walk, to $\sqrt L \cdot \tfrac1L = L^{-1/2}$, and deep models would barely learn.
+
+They are aligned. By Step 1, block $\ell$'s contribution points along $-\mathrm{sign}(g^{\ell+1})$, so the question is whether the backward signals at different depths agree. The chain rule through the residual connection gives (the paper's Eq. 12)
+
+$$
+g^\ell = g^{\ell+1} + L^{-\alpha}\, \big(\text{this block's own backward term}\big).
+$$
+
+The identity part of the residual connection passes the backward signal down unchanged, and each block only adds a small correction to it. So $g^\ell$ at every depth is close to the signal arriving from the output, every block pushes the stream in roughly the same direction, and the shares add up coherently.
+
+Two caveats. This is the paper's heuristic, not a proof: it says the per-block terms are "strongly correlated across layers" and doesn't derive how strongly. And the paper states this condition (its Desideratum 2, my number 3) with a squared norm, $\tfrac1N\|\Delta h\|^2 \in \Theta(1/L)$. Its own derivation (App. C.2), its learning-rate rule and its toy model all use the per-coordinate size $\Theta(1/L)$, which is what I use here.
+
+For SP/µP the same alignment works against you: $L$ aligned blocks that each move the stream by $\Theta(1)$ add up to $\Theta(L)$. That growth is what the coordinate check below shows.
 :::
 
-### The fix everyone missed: biases and LayerNorm
+### A depth correction for biases and LayerNorm
 
-The same counting applies to biases and LayerNorm gains inside each block, with one difference. A bias isn't multiplied by an $N$-dimensional input, so there is no coherent sum over $N$, and its learning rate needs no width factor. The depth factor is the same: $\eta\, m_L^{\alpha-1}$.
+Biases and LayerNorm gains inside each block get the same depth factor as the weights, but no width factor. The derivation is the weight one with the sum over $N$ taken out. Add a bias to the toy block:
 
-Earlier $\alpha = 1/2$ recipes only corrected the weights. In a transformer with biases and trainable LayerNorm, that leaves the biases and gains moving the stream by $L^{-1/2}$ per block, $\sqrt L$ in total, and training gets worse with depth. The paper's App. B makes this point. For $\alpha = 1$ the correction is $m_L^0 = 1$, which is one reason CompleteP never had the problem.
+$$
+h^{\ell+1} = h^\ell + L^{-\alpha}\big(W^\ell x^\ell + b^\ell\big).
+$$
+
+Under sign descent, one step moves every coordinate of $b^\ell$ by $\eta_b$. A bias has no input to sum over, so the stream moves by $L^{-\alpha}\eta_b$ per coordinate. Asking for the block's share of $1/L$:
+
+$$
+L^{-\alpha}\,\eta_b \overset{!}{=} \frac1L
+\quad\Longrightarrow\quad
+\eta_b \propto L^{\alpha-1}.
+$$
+
+To get the form in the table, measure depth from the base model. If $\eta_b = c\,L^{\alpha-1}$ and the tuned value at $L_\text{base}$ is $\eta_\text{base}$, then $c = \eta_\text{base}L_\text{base}^{1-\alpha}$, so
+
+$$
+\eta_b = \eta_\text{base}\left(\frac{L}{L_\text{base}}\right)^{\alpha-1} = \eta_\text{base}\,m_L^{\alpha-1}.
+$$
+
+A LayerNorm gain gives the same count. The matrix reads $x = \hat h\odot g$, where $\hat h$ is the normalized stream with $\Theta(1)$ entries, so a step of $\eta_g$ on $g$ changes $x$ by $\Theta(\eta_g)$ per coordinate. The matrix passes that on at order one, just as it passes on its $\Theta(1)$ input in the forward pass, and the multiplier scales it by $L^{-\alpha}$. So $\eta_g = \eta_\text{base}\,m_L^{\alpha-1}$ too, and the same goes for the LayerNorm's own bias.
+
+Earlier $\alpha = 1/2$ recipes, as Dey et al. read them, scaled only the weight learning rates. With biases and gains left at $\eta_\text{base}$, each block moves the stream by $L^{-1/2}$ instead of $1/L$, which adds up to $\sqrt L$ if the moves line up across blocks, as they do for the weights. The paper shows this in its coordinate check (App. B, Fig. 7, second column): the change in the activations grows with depth, and the correction fixes it (third column). For CompleteP the rule gives $\eta_\text{base}\,m_L^0 = \eta_\text{base}$, so the corrected and uncorrected recipes are the same, and CompleteP can't have this problem.
 
 ### Laziness, and why only $\alpha = 1$ is "complete"
 
-Here is the part I found most interesting. Take a toy block with two weights in a row, $h \mapsto h + L^{-\alpha} W_2 W_1 h$. One training step changes each weight by $\Delta W = \Theta(L^{\alpha-1})$ (from the learning rate above). The change in the block's output has a part linear in the updates and a part quadratic in them:
+The requirement that each block exhibits nonlinear learning (i.e. distinct from learning in the neural tangent kernel regime) is what necessitates $\alpha = 1$ and distinguishes the CompleteP parameterization. 
+To illustrate why $\alpha = 1$ is necessary to satisfy this desideratum, consider a toy block with two just weights in a row: $h \mapsto h + L^{-\alpha} W_2 W_1 h$. 
+One training step changes each weight by $\Delta W = \Theta(L^{\alpha-1})$ (from the learning rate $\eta_\ell$ above). 
+The change in the block's output has a part linear (the first term below) in the updates and a part quadratic in them (the second term below):
 
 $$
 \Delta h = L^{-\alpha}\Big(\underbrace{W_2 h\,\Delta W_1 + W_1 h\,\Delta W_2}_{\Theta(L^{\alpha-1})}\Big) + L^{-\alpha}\underbrace{h\,\Delta W_1 \Delta W_2}_{\Theta(L^{2\alpha-2})} .
 $$
 
-The ratio of nonlinear to linear is $L^{\alpha - 1}$. For $\alpha = 1$ it is order one at every depth. For $\alpha = 1/2$ it shrinks like $L^{-1/2}$: at 128 layers each block is eight times "more linear" than at 2 layers. The block becomes **lazy**, like a layer in the neural tangent kernel regime, even though the network as a whole still learns.
-
-The intuition for transfer: the best learning rate at the base is tuned to a particular mix of linear and nonlinear behavior inside each block. If that mix drifts with depth, there's no reason for the optimum to stay put.
+The total contribution arising from the linear term is \Theta(L^{-1}) and that of the quadratic term is $\Theta(L^{\alpha-2})$; this is $o(L^{-1})$ if $\alpha < 1$. Moreover, for $\alpha = 1$, the quadratic term contributes $O(L^{-1})$, producing a genuinely nonlinear learning effect. 
+For $\alpha = 1/2$, the quadratic contribution is $L^{-3/2}$ and the linear contribution dominates. As a result, the network blocks become **lazy**, like neural network layers in the neural tangent kernel regime --- even though the network as a whole still learns.
 
 ::: {.callout-note collapse="true"}
 ## How we measure laziness
@@ -127,11 +218,55 @@ Worth a sentence in your words on how convincing you find it. -->
 
 ### Weight decay and Adam's ε
 
-Two optimizer details get the same treatment. **Weight decay** on hidden weights is $\lambda\, m_N$, with no depth factor: the decay term and the gradient term in an AdamW step both carry the same learning rate, so the depth factor cancels between them, and only the width factor from the coherent sum is left. **Adam's ε** should scale like the gradients it is added to, which are smaller inside the residual branches by $m_L^{-\alpha}$. With $\epsilon = 10^{-16}$, ε is far below the gradient scale at our sizes, so this rule is nearly inert here. I implemented it anyway.
+We may similarly extend our scaling principles to account for how weight decay and the $\epsilon$ parameter in the AdamW optimizer must scale with width and depth.
+
+**Weight decay.** With decoupled decay, one AdamW step on a hidden matrix is $\Delta W = -\eta_\ell\big(\mathrm{sign}(g\,x^\top) + \lambda W\big)$: the sign-descent step from before, plus a pull of every weight toward zero. What reaches the stream is $\Delta W x$, which has two parts:
+
+$$
+\Delta W x = -\eta_\ell\,\underbrace{\mathrm{sign}(g)\textstyle\sum_j |x_j|}_{\Theta(N)} \;-\; \eta_\ell\lambda\,\underbrace{W x}_{\Theta(1)} .
+$$
+
+- **The gradient part is $\Theta(N)$.** This is the aligned sum from Step 2: $N$ terms $|x_j|$, all positive.
+- **The decay part is $\Theta(1)$.** $Wx$ is just the matrix's ordinary output, and the parameterization keeps that order one per coordinate. At initialization the entries of $W$ have variance $\propto 1/N$, so $(Wx)_i = \sum_j W_{ij}x_j$ is $N$ terms of size $1/\sqrt N$ with random signs, which add like a random walk to $\sqrt N\cdot\tfrac{1}{\sqrt N} = \Theta(1)$. The learning-rate rule then keeps what training adds to $W$ from making $Wx$ bigger than order one.
+
+So decay is a fraction $\lambda/N$ of each step. At the base model, $\lambda$ is tuned, which fixes how hard decay pulls against learning. 
+To keep that balance at every size, $\lambda/N$ has to stay fixed: $\lambda = \lambda_\text{base}\,m_N$. 
+Both terms in the above equation for $\Delta W x$ contain the same $\eta_\ell$, which carries an $L^{\alpha - 1}$ scaling, and the same $L^{-\alpha}$ branch multiplier on the way into the residual stream. 
+Thus, since the total contribution to each block ends up being $\Theta(L^{-1})$, there is no need to add any further depth correction to $\lambda$. 
+(Note: in our current experiments, the width is fixed, and $\lambda$ has no depth correction, so $\lambda$ may be tuned on a small model and directly transferred to a large model.)
+
+**Adam's ε.** Per weight, Adam keeps a running average of the gradient, $\bar g$, and of its square, $\overline{g^2}$, and steps by
+
+$$
+\Delta w = -\eta\,\frac{\bar g}{\sqrt{\overline{g^2}} + \epsilon}.
+$$
+
+ε is only there to avoid dividing by zero, but it decides which regime Adam is in:
+
+- **ε much smaller than the gradient.** The fraction is $\bar g/\sqrt{\overline{g^2}}$, a number between $-1$ and $1$ that doesn't depend on how big the gradient is. The step is about $\eta$. This is the sign-descent picture every derivation above uses.
+- **ε much larger than the gradient.** The fraction is $\bar g/\epsilon$, so the step is $(\eta/\epsilon)\,\bar g$: plain SGD with learning rate $\eta/\epsilon$. Now the step does depend on how big the gradient is, and the counting above no longer holds.
+
+Which regime you are in depends only on the ratio of ε to the gradient. Gradients change size with width and depth, so a fixed ε would put Adam in a different regime at different sizes. The fix is to scale ε with the gradient. For a hidden weight in a block, $h^{\ell+1} = h^\ell + L^{-\alpha}W x$ gives
+
+$$
+\frac{\partial\,\text{loss}}{\partial W_{ij}} = L^{-\alpha}\, g_i\, x_j ,
+$$
+
+with three factors: the multiplier $L^{-\alpha}$, because $W$ sits behind it; the backward signal $g_i$, which is $\Theta(1/N)$ under µP because of the $1/m_N$ on the output (Suite 1); and $x_j = \Theta(1)$. So gradient entries scale like $N^{-1}L^{-\alpha}$, and ε should too:
+
+$$
+\epsilon = \epsilon_\text{base}\,m_N^{-1}m_L^{-\alpha}.
+$$
+
+The embedding and unembedding have no $L^{-\alpha}$ in front of them, so they get only $m_N^{-1}$.
+
+In practice this barely matters here. With $\epsilon_\text{base} = 10^{-16}$, ε is many orders of magnitude below any real gradient, so Adam is in the sign-like regime at every size whether or not ε is scaled. 
+(For completeness, we implement this scaling, just like Dey et al., 2025 do.)
 
 ## The parameterization table
 
-Putting it together gives the paper's Table 1. Here $m_N = N/256$ and $m_L = L/2$; $\sigma, \eta, \lambda, \epsilon$ are the values tuned at the base model. "Hidden" means every linear layer inside a block.
+Putting together all of the scalings that arose from our desiderata yields the CompleteP parameterization, as shown in the below table of possible parameterizations. 
+Here $m_N = N/256$ and $m_L = L/2$; $\sigma, \eta, \lambda, \epsilon$ are the values tuned at the base model. "Hidden" means every linear layer inside a block.
 
 {{< include _table1.md >}}
 
@@ -147,9 +282,9 @@ In the depth experiments the width is fixed ($m_N = 1$), so every width factor d
 
 With the paper's $\epsilon = 10^{-16}$, the last row barely matters. So in these experiments **CompleteP is SP/µP with a $1/m_L$ on each residual branch, and nothing else.** Everything below comes from that one factor.
 
-### Is the baseline fair?
+<!-- ### Is the baseline fair? -->
 
-A failure to transfer only means something if the baseline is the paper's baseline. I checked ours against the paper and the authors' public code. The paper's "SP/µP" runs are the µP code path at width multiplier 1 with no depth control, and so are ours. A few choices the paper leaves implicit I took from the authors' code: LayerNorm gains start at 1 and biases at 0, embeddings are decayed but LayerNorms and biases are not, and the final LayerNorm keeps the base learning rate. A unit test checks that every parameter group's init, learning rate, ε and decay in the built model match the table above, and another checks that all schemes give identical losses at the base size.
+<!-- A failure to transfer only means something if the baseline is the paper's baseline. I checked ours against the paper and the authors' public code. The paper's "SP/µP" runs are the µP code path at width multiplier 1 with no depth control, and so are ours. A few choices the paper leaves implicit I took from the authors' code: LayerNorm gains start at 1 and biases at 0, embeddings are decayed but LayerNorms and biases are not, and the final LayerNorm keeps the base learning rate. A unit test checks that every parameter group's init, learning rate, ε and decay in the built model match the table above, and another checks that all schemes give identical losses at the base size. -->
 
 ## Checking the scaling before training: coordinate checks
 
@@ -169,7 +304,7 @@ These are the models of the Fig. 2 experiment below, with its batch size and no 
 The second figure tests desideratum 3 and laziness directly.
 
 - **Top row.** For $\alpha = 1/2$ the curves collapse onto one, so each layer does its $1/L$ share. CompleteP's nearly collapse, drifting down by about a third between 2 and 256 layers (median 1.10 to 0.70). SP/µP's climb with $L$, to almost 300 at 256 layers: each layer does a full share instead of $1/L$ of one.
-- **Bottom row.** This is the cleanest result in the project for me. CompleteP's laziness ratio is flat at about 0.3 from 2 to 256 layers. For $\alpha = 1/2$ it falls steadily, roughly like $L^{-0.7}$, down to 0.02 at 256 layers. That is the "lazy" in the paper's title, measured in a real transformer. (SP/µP's rises toward 1. My reading is that each layer's update is now so large that the first-order picture stops being a good description, which is a different kind of problem.)
+- **Bottom row.** These plots show how *lazy* the residual blocks in the network are under each parameterization. CompleteP's laziness ratio is flat at about 0.3 from 2 to 256 layers. For $\alpha = 1/2$ it falls steadily down to 0.02 at 256 layers. That is the "lazy" in the paper's title, measured in a real transformer. 
 
 ## Result 1: learning-rate transfer at fixed tokens (Fig. 2, top)
 

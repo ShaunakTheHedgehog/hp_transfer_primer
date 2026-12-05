@@ -170,7 +170,7 @@ with $v^\ell = \Theta(1)$ (Eq. 15-17). A total of $\Theta(1)$ is what we want. (
 
 **Result.** Hidden biases and block-LN gains/biases get LR $\eta_\text{base}\,m_L^{\alpha-1}$, with no width factor (Eq. 21, 24). The final LN, embedding and unembedding keep $\eta_\text{base}$ (Table 1).
 
-This is the paper's practical discovery (App. B). Earlier $\alpha = 0.5$ prescriptions corrected only the weight LRs. In a pre-LN transformer with biases and trainable LN, that leaves the biases and LN gains moving the stream by $\Theta(L^{-1/2})$ per block, $\Theta(L^{1/2})$ in total, and training blows up with depth (Fig. 7, column 2). **For $\alpha = 1$ the correction is $m_L^0 = 1$**, which is why CompleteP never needed it.
+This is the paper's practical discovery (App. B). Earlier $\alpha = 0.5$ prescriptions ([6,7,8], as the paper reads them) corrected only the weight LRs. With bias and LN LRs left at $\eta_\text{base}$, each block moves the stream by $\Theta(L^{-1/2})$ instead of $\Theta(1/L)$, and by $\Theta(L^{1/2})$ in total if the moves align across blocks (the C.2 assumption). The paper shows this only as a coordinate-check failure: the activation change after the last residual addition grows with depth over 10 steps (Fig. 7, column 2; fixed in column 3). It reports no loss or divergence for this variant, and the $L^{-1/2}$ and $\sqrt L$ counts are ours, not the paper's. **For $\alpha = 1$ the correction is $m_L^0 = 1$**: the corrected and uncorrected recipes coincide, which is why CompleteP never needed it. The form $\eta_\text{base}\,m_L^{\alpha-1}$ is $\eta \propto L^{\alpha-1}$ with the constant fixed at $L_\text{base}$: $\eta = \eta_\text{base}(L/L_\text{base})^{\alpha-1}$.
 
 <details>
 <summary><b>Derivation (App. D.2-D.3)</b></summary>
