@@ -1,13 +1,13 @@
 # hp_transfer_primer
 
 Replicating hyperparameter transfer results, from width-wise μP to CompletedP:
-tune learning rates and init scales on a small model, then show they carry over
+tune learning rates and initialization scales on a small model, then show they carry over
 to a much larger one.
 
 **Current focus: CompleteP** ([Dey et al. 2025](https://arxiv.org/abs/2505.01618)), which makes the best
 learning rate of a pre-LN transformer stay put as depth grows. I reproduced its depth-transfer results
-(Figs. 2 and 3) from scratch in PyTorch: 565 training runs of transformers from 2 to 128 layers on
-FineWeb-Edu, about 1,000 GPU-hours on Princeton's Della cluster.
+(Figs. 2 and 3) from scratch in PyTorch, performing hundreds of training runs of GPT-2 style transformer models from 2 to 128 layers on
+FineWeb-Edu (~1000 GPU-hours on A100s and MIGs).
 
 **Write-up:** [Tuning a 2-layer transformer, training a 128-layer one: replicating CompleteP](https://shaunakthehedgehog.github.io/hp_transfer_primer/posts/completep/)
 derives each scaling rule and walks through the results.
