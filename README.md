@@ -82,6 +82,10 @@ python suites/s3_completep/plot_fig3.py results/della_collected/F2eta.parquet \
 python suites/s3_completep/plot_fig3.py results/della_collected/A1.parquet results/della_collected/A3.parquet --gap completep --out results/della_collected/figs/fig3_final.png
 ```
 
+## Acknowledgments
+
+The code was written with the help of Claude (Anthropic's AI assistant, via Claude Code).
+
 ## License
 
 MIT
