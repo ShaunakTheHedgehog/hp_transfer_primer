@@ -4,7 +4,7 @@
     "href": "index.html",
     "title": "hp_transfer_primer",
     "section": "",
-    "text": "Notes from replicating hyperparameter transfer results: tune a small model, then check whether its learning rate and init scale still work on a much bigger one.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nTuning a 2-layer transformer, training a 128-layer one: replicating CompleteP\n\n\nA primer on depth-wise hyperparameter transfer in Transformer models\n\n\n\n\n\n\n\n\n\nDec 4, 2026\n\n\nShaunak Bhandarkar\n\n\n\n\n\nNo matching items"
+    "text": "Notes from replicating hyperparameter transfer results: tune a small model, then check whether its learning rate and init scale still work on a much bigger one.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nTuning a 2-layer transformer, training a 128-layer one: replicating CompleteP\n\n\nA primer on depth-wise hyperparameter transfer in Transformer models\n\n\n\n\n\n\n\n\n\nDec 5, 2026\n\n\nShaunak Bhandarkar\n\n\n\n\n\nNo matching items"
   },
   {
     "objectID": "posts/completep/index.html",
